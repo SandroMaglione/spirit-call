@@ -153,6 +153,10 @@ the low-poly world, [Preact](https://preactjs.com) the menus,
 [Effect](https://effect.website) keeps the save, and
 [Capacitor](https://capacitorjs.com) wraps it all into the phone apps.
 
+## License
+
+Apache 2.0 ([LICENSE](LICENSE)). Keep the [NOTICE](NOTICE) crediting Sandro Maglione at [typeonce.games](https://typeonce.games); the Typeonce name and logo are not covered.
+
 ---
 
 [Developing](DEVELOPMENT.md) · [The vision behind the game](docs/vision.md) · [Elements](docs/elements.md) · [The roster](docs/roster.md)
