@@ -18,6 +18,8 @@ chain of blows that sets the whole crowd off at once.
 
 <p align="center"><a href="https://spirit-call.typeonce.games"><b>▶ Play Spirit Call in your browser</b></a> · free, nothing to install, saves stay on your device</p>
 
+<p align="center"><a href="https://typeonce.games/spirit-call">About Spirit Call</a> · <a href="https://typeonce.games">More games by Typeonce Games</a></p>
+
 Spirit Call is finished, free, and has nothing to buy: every character,
 fight, and reward is in the game from the first day, and nothing in it is
 random. It runs in the browser, on a computer or a phone, and builds into
