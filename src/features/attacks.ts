@@ -470,7 +470,7 @@ export const ResolveHitboxes = Game.System("Shooter/ResolveHitboxes", {
   for (const entity of queries.hitboxes.each()) {
     let hitbox = data.hitbox.get(entity)
     const sourceAttacker = hitbox.blow.source?.attacker
-    const dodgedEnemy = sourceAttacker === undefined ? undefined : queries.dodgeAttackers.getHandle(sourceAttacker)
+    const dodgedEnemy = sourceAttacker === undefined ? undefined : queries.dodgeAttackers.get(sourceAttacker)
     const window = dodgeWindowOf(tuning, dodgedEnemy?.ok === true ? queries.dodgeAttackers.data.enemy.get(dodgedEnemy.value) : undefined)
     // Not down yet (a hammer's windup): it strikes nothing meanwhile, and goes off as it comes down.
     if (hitbox.delay !== undefined && hitbox.delay > 0) {
@@ -486,7 +486,7 @@ export const ResolveHitboxes = Game.System("Shooter/ResolveHitboxes", {
     }
     // A blow that moves with its attacker goes where the attacker was pushed (see `HitboxValue.follows`).
     const source = hitbox.follows === undefined ? undefined : hitbox.blow.source?.attacker
-    const holder = source === undefined ? undefined : queries.holders.getHandle(source)
+    const holder = source === undefined ? undefined : queries.holders.get(source)
     if (hitbox.follows !== undefined && holder?.ok === true) {
       const at = queries.holders.data.position.get(holder.value)
       const offset = { x: at.x - hitbox.follows.x, y: at.y - hitbox.follows.y }

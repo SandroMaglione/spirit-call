@@ -21,7 +21,7 @@ export const CastOvercharges = Game.System("Shooter/CastOvercharges", {
   for (const cast of events.cast.all()) {
     const effect = cast.effect
     if (effect.kind !== "overcharge") continue
-    const wielder = queries.wielders.getHandle(cast.caster)
+    const wielder = queries.wielders.get(cast.caster)
     if (!wielder.ok) continue
     const strike = castBlow(cast, { ...effect, power: effect.dashStrike.power, knockback: effect.dashStrike.knockback, hitStop: 0.03, heavy: false })
     commands.insert(wielder.value, [Overcharged, { remaining: effect.seconds, effect, blow: strike, skill: cast.skill }])

@@ -1,5 +1,5 @@
 import { Keyboard } from "@typeonce/ritmo-browser"
-import type { Pointer, Touch } from "@typeonce/ritmo-browser"
+import type { InputCapture, Pointer, Touch } from "@typeonce/ritmo-browser"
 
 /**
  * Keyboard actions. The mouse aims and left click fires. Double-tapping a
@@ -39,12 +39,13 @@ export const teamKeys = ["team1", "team2", "team3"] as const
 export const directions = ["up", "down", "left", "right"] as const
 export type Direction = (typeof directions)[number]
 export type KeysSnapshot = Keyboard.Snapshot<KeyBindings>
-export type KeyboardSource = Keyboard.Actions<KeyBindings>
+/** What the simulation reads of the keyboard: its snapshots. The page keeps the device, to rebind and dispose it (so for the pointer and touch). */
+export type KeyboardSource = InputCapture.SourceOf<Keyboard.Actions<KeyBindings>>
 /** The pointer binds no actions: the game reads its position and raw buttons. */
 export const pointerBindings = {} as const
 export type PointerBindings = typeof pointerBindings
 export type PointerSnapshot = Pointer.Snapshot<PointerBindings>
-export type PointerSource = Pointer.Actions<PointerBindings>
+export type PointerSource = InputCapture.SourceOf<Pointer.Actions<PointerBindings>>
 
 /**
  * On-screen controls for touch screens, laid out as Genshin's (its sizes
@@ -70,7 +71,9 @@ export type TouchStick = (typeof touchSticks)[number]
 /** The names `Touch.idle` and `Touch.scripted` take. */
 export const touchNames = { buttons: touchButtons, sticks: touchSticks }
 export type TouchSnapshot = Touch.Snapshot<TouchButton, TouchStick>
-export type TouchSource = Touch.Actions<TouchButton, TouchStick>
+export type TouchSource = InputCapture.SourceOf<Touch.Actions<TouchButton, TouchStick>>
+/** What the HUD draws the on-screen controls from: where they are, and where the thumbs are now. */
+export type TouchPadView = Pick<Touch.Actions<TouchButton, TouchStick>, "view">
 /** The touch layout: every control is always shown, so no zone is `null`. */
 export interface TouchLayout extends Touch.Layout<TouchButton, TouchStick> {
   readonly sticks: { readonly move: Touch.StickZone }

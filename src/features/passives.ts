@@ -179,7 +179,7 @@ export const TriggerPassives = Game.System("Shooter/TriggerPassives", {
   }
   for (const hit of events.hit.all()) {
     if (!hit.killed || hit.source === null) continue
-    const found = queries.holders.getHandle(hit.source.attacker)
+    const found = queries.holders.get(hit.source.attacker)
     if (!found.ok) continue
     fire(hit.source.attacker, queries.holders.data.passives.get(found.value), (trigger) => trigger.kind === "kill" && killMatches(trigger.state, hit.state), hit.at)
   }
@@ -219,7 +219,7 @@ export const ApplyTriggeredEffects = Game.System("Shooter/ApplyTriggeredEffects"
   if (queue.length === 0) return
   const tuning = resources.tuning.get()
   for (const { holder, effect, there } of queue) {
-    const found = queries.wielders.getHandle(holder)
+    const found = queries.wielders.get(holder)
     if (!found.ok) continue
     const wielder = found.value
     const { data } = queries.wielders
@@ -234,7 +234,7 @@ export const ApplyTriggeredEffects = Game.System("Shooter/ApplyTriggeredEffects"
         break
       }
       case "dashCharge": {
-        const dasher = queries.dashers.getHandle(holder)
+        const dasher = queries.dashers.get(holder)
         if (!dasher.ok) break
         // A whole charge back; all of them back stops the wait for the next.
         const dashers = queries.dashers.data

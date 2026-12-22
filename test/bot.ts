@@ -23,7 +23,7 @@ import type { Box2 } from "@typeonce/ritmo-math/Box2"
 import { moveCircle } from "@typeonce/ritmo-math/Collide2"
 import type { Vec2 } from "@typeonce/ritmo-math/Vec2"
 
-import type { PartyTaps, TouchButton, TouchLayout, TouchSnapshot, TouchSource } from "../src/config/input.ts"
+import type { PartyTaps, TouchButton, TouchSnapshot, TouchSource } from "../src/config/input.ts"
 import { keyBindings, pointerBindings, touchButtons } from "../src/config/input.ts"
 import { engine, tuningWith } from "../src/config/tuning.ts"
 import type { Tuning } from "../src/config/tuning.ts"
@@ -463,18 +463,11 @@ export const botTouch = () => {
       return {
         actions: buttons as TouchSnapshot["actions"],
         vectors: { move: length > 0 ? { active: true, x: screen.x / length, y: screen.y / length } : { active: false, x: 0, y: 0 } },
+        analogs: {},
         swipe: { active: false, delta: { x: 0, y: 0 } },
         used: true
       }
-    },
-    view() {
-      return {
-        layout: { sticks: { move: { region: { left: 0, top: 0, width: 0, height: 0 }, radius: 1 } }, buttons: Object.fromEntries(touchButtons.map((name) => [name, { center: { x: 0, y: 0 }, radius: 0 }])) as TouchLayout["buttons"] },
-        sticks: { move: null },
-        buttons: Object.fromEntries(touchButtons.map((name) => [name, { held: false, aim: null }])) as Touch.View<TouchButton>["buttons"]
-      }
-    },
-    dispose() {}
+    }
   }
   return {
     source,

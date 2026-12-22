@@ -37,7 +37,7 @@ export const CastGuards = Game.System("Shooter/CastGuards", {
       hit: []
     }]))
     events.explosion.emit({ at: cast.from, radius: shove.radius, faction: cast.faction, kind: "upheaval", heavy: effect.heavy, element: effect.element })
-    const caster = queries.casters.getHandle(cast.caster)
+    const caster = queries.casters.get(cast.caster)
     if (!caster.ok) continue
     commands.insert(caster.value, [Raising, { remaining: effect.raise, effect, atk: cast.atk, charges: cast.charges }])
   }
@@ -110,7 +110,7 @@ export const ShatterPlates = Game.System("Shooter/ShatterPlates", {
     }]))
     events.guarded.emit({ at, kind: "shattered" })
     if (attacker === null || effect.breakFill <= 0) continue
-    const struck = queries.breakable.getHandle(attacker)
+    const struck = queries.breakable.get(attacker)
     if (!struck.ok) continue
     const { enemy, health, poise } = queries.breakable.data
     const target = struck.value

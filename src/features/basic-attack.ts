@@ -393,7 +393,7 @@ export const FeedDash = Game.System("Shooter/FeedDash", {
   for (const hit of events.hit.all()) {
     const move = hit.source?.move
     if (hit.faction !== "enemy" || hit.periodic || move === undefined || move.dash || hit.source === null) continue
-    const found = queries.feeders.getHandle(hit.source.attacker)
+    const found = queries.feeders.get(hit.source.attacker)
     if (!found.ok) continue
     const { data } = queries.feeders
     const attack = data.basicAttack.get(found.value)

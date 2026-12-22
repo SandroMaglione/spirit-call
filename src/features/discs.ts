@@ -126,7 +126,7 @@ export const MoveDiscs = Game.System("Shooter/MoveDiscs", {
         break
       }
       case "back": {
-        const thrower = queries.throwers.getHandle(disc.thrower)
+        const thrower = queries.throwers.get(disc.thrower)
         const back = disc.back + dt
         if (!thrower.ok || back > maxBackSeconds) {
           commands.despawn(entity)

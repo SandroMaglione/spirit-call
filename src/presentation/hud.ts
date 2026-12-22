@@ -14,7 +14,7 @@ import { bySlot, skillSlots } from "../content/skills.ts"
 import type { Tuning as TuningValue } from "../config/tuning.ts"
 import type { SkillSpec } from "../content/skills.ts"
 import { view } from "../config/view.ts"
-import { Challenge, Controls, Dash, ElementState, EnemyLevel, Energy, Flow, Game, Health, Hit, Member, Passives, Player, RenderClock, RenderHost, Run, Skills, Sounds, Stats, TeamSwitch, TouchInput, Tuning, Tutorial, Waves, BasicAttack } from "../schema.ts"
+import { Challenge, Controls, Dash, ElementState, EnemyLevel, Energy, Flow, Game, Health, Hit, Member, Passives, Player, RenderClock, RenderHost, Run, Skills, Sounds, Stats, TeamSwitch, TouchPad, Tuning, Tutorial, Waves, BasicAttack } from "../schema.ts"
 import type { SkillsValue, TutorialValue, WavesValue } from "../schema.ts"
 import type { ChallengeSpec } from "../content/challenges.ts"
 import { dashOf, traitsIn } from "../features/build.ts"
@@ -37,7 +37,7 @@ export const SyncTouchPad = Game.System("Shooter/SyncTouchPad", {
     })
   },
   resources: { controls: Game.System.readResource(Controls), tuning: Game.System.readResource(Tuning) },
-  services: { host: Game.System.service(RenderHost), touch: Game.System.service(TouchInput) }
+  services: { host: Game.System.service(RenderHost), touch: Game.System.service(TouchPad) }
 }, ({ queries, resources, services }) => {
   const hud = services.host.hud
   const pad = hud.pad
@@ -152,7 +152,7 @@ export const SyncTeam = Game.System("Shooter/SyncTeam", {
     })
   },
   resources: { tuning: Game.System.readResource(Tuning), teamSwitch: Game.System.readResource(TeamSwitch), controls: Game.System.readResource(Controls) },
-  services: { host: Game.System.service(RenderHost), touch: Game.System.service(TouchInput) }
+  services: { host: Game.System.service(RenderHost), touch: Game.System.service(TouchPad) }
 }, ({ queries, resources, services }) => {
   const tuning = resources.tuning.get()
   const team = services.host.hud.team

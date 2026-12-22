@@ -132,7 +132,7 @@ export const UpdateRocks = Game.System("Shooter/UpdateRocks", {
   const holdable = queries.holdable.data
   for (const entity of queries.rocks.each()) {
     const rock = rocks.rock.get(entity)
-    const followed = rock.target === null ? undefined : queries.bodies.getHandle(rock.target)
+    const followed = rock.target === null ? undefined : queries.bodies.get(rock.target)
     const at = followed?.ok === true ? bodies.position.get(followed.value) : rock.at
     const remaining = rock.remaining - dt
     if (remaining > 1e-9) {

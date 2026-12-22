@@ -19,7 +19,7 @@ export const CastOverdrives = Game.System("Shooter/CastOverdrives", {
   for (const cast of events.cast.all()) {
     const effect = cast.effect
     if (effect.kind !== "overdrive") continue
-    const wielder = queries.wielders.getHandle(cast.caster)
+    const wielder = queries.wielders.get(cast.caster)
     if (!wielder.ok) continue
     const blast = castBlow(cast, { ...effect, power: effect.blast.power, knockback: 160, hitStop: 0, heavy: false })
     commands.insert(wielder.value, [Overdriven, { remaining: effect.seconds, effect, blast, skill: cast.skill }])

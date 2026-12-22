@@ -53,7 +53,7 @@ export const CastSplinters = Game.System("Shooter/CastSplinters", {
     if (effect.kind !== "splinters") continue
     const blow = castBlow(cast, effect)
     if (effect.seconds > 0) {
-      const wielder = queries.wielders.getHandle(cast.caster)
+      const wielder = queries.wielders.get(cast.caster)
       if (wielder.ok) commands.insert(wielder.value, [Splintering, { remaining: effect.seconds, effect, blow, skill: cast.skill }])
       continue
     }

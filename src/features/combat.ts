@@ -144,7 +144,7 @@ export const MoveProjectiles = Game.System("Shooter/MoveProjectiles", {
     for (const entity of queries.projectiles.each()) {
       const projectile = data.projectile.get(entity)
       const source = projectile.blow.source?.attacker
-      const attacker = source === undefined ? undefined : queries.dodgeAttackers.getHandle(source)
+      const attacker = source === undefined ? undefined : queries.dodgeAttackers.get(source)
       const window = dodgeWindowOf(tuning, attacker?.ok === true ? queries.dodgeAttackers.data.enemy.get(attacker.value) : undefined)
       const origin = data.position.get(entity)
       const velocity = data.velocity.get(entity)
@@ -352,7 +352,7 @@ export const ApplyDamage = Game.System("Shooter/ApplyDamage", {
   const onField = queries.energies.each().find((entity) => queries.energies.data.player.has(entity))
   const fielded = onField === undefined ? enemyLevel : queries.energies.data.member.get(onField).level
   const dealerLevel = (blow: Blow): number => {
-    const dealer = blow.source === null ? undefined : queries.leveled.getHandle(blow.source.attacker)
+    const dealer = blow.source === null ? undefined : queries.leveled.get(blow.source.attacker)
     return dealer?.ok === true ? queries.leveled.data.member.get(dealer.value).level : fielded
   }
   // In the Training Ground (and the tutorial) the team cannot fall (only the fire hurts, and never to the end).
@@ -367,9 +367,9 @@ export const ApplyDamage = Game.System("Shooter/ApplyDamage", {
   const ledger = Object.fromEntries(Object.entries(resources.energyLedger.get()).filter(([, value]) => value.expires > now))
   let hitStop = 0
   for (const damage of events.damage.all()) {
-    const found = queries.damageable.getHandle(damage.target)
+    const found = queries.damageable.get(damage.target)
     if (!found.ok) {
-      const benched = queries.benched.getHandle(damage.target)
+      const benched = queries.benched.get(damage.target)
       if (benched.ok && damage.blow.periodic) burnOnBench(tuning, benched.value, queries.benched.data, damage.blow, levelGap(tuning, queries.benched.data.member.get(benched.value).level, enemyLevel).taken)
       continue
     }
@@ -391,7 +391,7 @@ export const ApplyDamage = Game.System("Shooter/ApplyDamage", {
     }
 
     const health = data.health.get(entity)
-    const holder = blow.source === null ? undefined : queries.holders.getHandle(blow.source.attacker)
+    const holder = blow.source === null ? undefined : queries.holders.get(blow.source.attacker)
     const state = data.state.get(entity).current
     const held = (data.stunned.get(entity)?.remaining ?? 0) > 0 || (data.poise.get(entity)?.broken ?? 0) > 0
     const wielder = holder?.ok === true ? queries.holders.data.health.get(holder.value) : undefined
@@ -414,7 +414,7 @@ export const ApplyDamage = Game.System("Shooter/ApplyDamage", {
       ? (member !== undefined ? levelGap(tuning, member.level, enemyLevel).taken : 1)
       : enemy !== undefined ? levelGap(tuning, dealerLevel(blow), enemyLevel).dealt : 1
     // A soaked dealer's blows are weaker (not its burns: a burn's strength was set as it caught).
-    const dealer = blow.source === null || blow.periodic ? undefined : queries.dealers.getHandle(blow.source.attacker)
+    const dealer = blow.source === null || blow.periodic ? undefined : queries.dealers.get(blow.source.attacker)
     const soaked = dealer?.ok === true ? stateDamage(tuning, queries.dealers.data.state.get(dealer.value)) : 1
     // Under the team's mantle of wind, blows on the one on the field land weaker (see `features/windwall.ts`).
     const mantled = mantleTaken(resources.mantle.get(), data.player.has(entity), damage.faction, blow.periodic)

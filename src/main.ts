@@ -35,7 +35,7 @@ import { createTuningPanel, loadSavedTuning } from "./presentation/tuning-panel.
 import { initialMachines, initialResources } from "./runtime.ts"
 import { initialControls } from "./features/input.ts"
 import { newAccount } from "./content/account.ts"
-import { UiRequest, FrameContext, Game, KeyboardInput, PartyInput, PointerInput, TouchInput, RenderClock, RenderHost, Sounds } from "./schema.ts"
+import { UiRequest, FrameContext, Game, KeyboardInput, PartyInput, PointerInput, TouchInput, TouchPad, RenderClock, RenderHost, Sounds } from "./schema.ts"
 import { RenderNodes } from "./presentation/render-nodes.ts"
 import type { FrameContextValue, RenderClockValue, RunResultValue } from "./schema.ts"
 import { fixedUpdate, setup } from "./schedules.ts"
@@ -372,6 +372,7 @@ const start = async (mount: HTMLElement) => {
   effect(() => {
     if (uiStore.paused.value || uiStore.flow.value !== "Playing") input.cancel()
   })
+  const touchControls = perfScene === undefined ? touch : Touch.scripted(touchNames, [])
   const clock: RenderClockValue = { alpha: 0, frameSeconds: 0 }
   // The HUD's menu button opens the in-game menu (as Esc does); M mutes anywhere, unless the player put an action on it.
   const menuButton = browser.host.hud.menu
@@ -396,7 +397,8 @@ const start = async (mount: HTMLElement) => {
       // `?perf` plays its script instead of the devices.
       Game.Runtime.service(KeyboardInput, perfScene === undefined ? keyboard : Keyboard.scripted(keyBindings, perfScene.keys)),
       Game.Runtime.service(PointerInput, perfScene === undefined ? pointer : Pointer.scripted(pointerBindings, perfScene.pointer)),
-      Game.Runtime.service(TouchInput, perfScene === undefined ? touch : Touch.scripted(touchNames, [])),
+      Game.Runtime.service(TouchInput, touchControls),
+      Game.Runtime.service(TouchPad, touchControls),
       Game.Runtime.service(PartyInput, perfScene === undefined ? browser.party : scriptedPartyTaps([])),
       Game.Runtime.service(FrameContext, frameContext),
       Game.Runtime.service(RenderClock, clock),
@@ -449,12 +451,21 @@ const start = async (mount: HTMLElement) => {
 
   // One fixed step: dev commands (tuning edits, spawns), the simulation, the (usually empty) stress top-up, and `?charged`'s full energy.
   // `?perf`: the scene's step, as the Node benchmark and the determinism test run it (and a count of its hits).
-  const step = perfScene !== undefined
-    ? Game.Schedule(fixedUpdate, perfScene.keep, KeepCharged, Game.Schedule.applyDeferred(), perfScene.count)
-    : chargedFromQuery(devQuery)
-    ? Game.Schedule(ApplyDevCommands, fixedUpdate, stress.topUp, KeepCharged, Game.Schedule.applyDeferred())
-    : Game.Schedule(ApplyDevCommands, fixedUpdate, stress.topUp, Game.Schedule.applyDeferred())
-  // Name the schedule objects actually ticked: `step` wraps fixedUpdate.
+  // Each is ticked under its own type: the engine checks a schedule's order, which it cannot do for "one of three".
+  const stepper = () => {
+    if (perfScene !== undefined) {
+      const scene = Game.Schedule(fixedUpdate, perfScene.keep, KeepCharged, Game.Schedule.applyDeferred(), perfScene.count)
+      return () => runtime.tick(scene)
+    }
+    if (chargedFromQuery(devQuery)) {
+      const charged = Game.Schedule(ApplyDevCommands, fixedUpdate, stress.topUp, KeepCharged, Game.Schedule.applyDeferred())
+      return () => runtime.tick(charged)
+    }
+    const plain = Game.Schedule(ApplyDevCommands, fixedUpdate, stress.topUp, Game.Schedule.applyDeferred())
+    return () => runtime.tick(plain)
+  }
+  const tickStep = stepper()
+  // Name the schedule objects actually ticked: each step wraps fixedUpdate.
   // A handle for inspecting the running game from the console: dev builds only.
   if (dev) Object.assign(window, { __game: { runtime, pointer, keyboard, touch, sounds, host: browser.host } })
 
@@ -478,7 +489,7 @@ const start = async (mount: HTMLElement) => {
       // A step that throws stops the loop as a failed one does (see `onFailure`).
       let result: ReturnType<typeof runtime.tick>
       try {
-        result = runtime.tick(step)
+        result = tickStep()
       } catch (error) {
         return Result.failure(error)
       }

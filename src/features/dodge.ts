@@ -52,7 +52,7 @@ export const PerfectDodge = Game.System("Shooter/PerfectDodge", {
     if (dash.perfect) continue
     const dodged = dodges.find((dodge) => {
       if (dodge.target !== Game.Entity.handle(entity.id, Health)) return false
-      const attacker = dodge.attacker === null ? undefined : queries.dodgeAttackers.getHandle(dodge.attacker)
+      const attacker = dodge.attacker === null ? undefined : queries.dodgeAttackers.get(dodge.attacker)
       return dash.since !== null && dash.since <= dodgeWindowOf(tuning, attacker?.ok === true ? queries.dodgeAttackers.data.enemy.get(attacker.value) : undefined)
     })
     if (dodged === undefined) continue
@@ -72,7 +72,7 @@ export const PerfectDodge = Game.System("Shooter/PerfectDodge", {
     if (rules.reload) data.basicAttack.update(entity, (attack) => ({ ...attack, spent: 0, reloading: 0 }))
     data.invulnerable.update(entity, ({ remaining }) => ({ remaining: remaining + rules.invulnerability }))
     // The attacker's break bar fills (it breaks right after, see `BuildPoise`, if that fills it).
-    const attacker = dodged.attacker === null ? undefined : queries.attackers.getHandle(dodged.attacker)
+    const attacker = dodged.attacker === null ? undefined : queries.attackers.get(dodged.attacker)
     const foes = queries.attackers.data
     if (attacker?.ok === true && foes.poise.get(attacker.value).broken <= 0) {
       const bar = poiseOf(tuning, foes.enemy.get(attacker.value).kind, foes.health.get(attacker.value).max, foes.enemy.get(attacker.value).champion)

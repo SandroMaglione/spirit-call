@@ -37,7 +37,7 @@ export const CastCompanions = Game.System("Shooter/CastCompanions", {
   for (const cast of events.cast.all()) {
     const effect = cast.effect
     if (effect.kind !== "companions") continue
-    const caller = queries.callers.getHandle(cast.caster)
+    const caller = queries.callers.get(cast.caster)
     if (!caller.ok) continue
     const character = queries.callers.data.member.get(caller.value).character
     const blow = castBlow(cast, effect)

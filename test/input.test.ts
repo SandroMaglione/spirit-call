@@ -35,7 +35,7 @@ describe("input", () => {
 
   it("ignores the pointer until it is over the game: no aiming or camera drift toward (0, 0)", () => {
     // Like a browser before the first mouse event: (0, 0), not over the canvas.
-    const untouched: PointerSource = { snapshot: () => Pointer.idle(pointerBindings), rebind: () => {}, dispose: () => {} }
+    const untouched: PointerSource = { snapshot: () => Pointer.idle(pointerBindings) }
     const sim = createSimulation({ keyboard: Keyboard.scripted(keyBindings, []), pointer: untouched, tuning: { ...defaultTuning, waves: { ...defaultTuning.waves, enabled: false } } })
     expectOk(sim.runtime.tick(sim.setup))
     const aimBefore = sim.runtime.inspect(PlayerState).aim

@@ -358,13 +358,13 @@ export const CastCuts = Game.System("Shooter/CastCuts", {
       hit: [],
       pushAlong: direction
     }]))
-    const caster = queries.turning.getHandle(cast.caster)
+    const caster = queries.turning.get(cast.caster)
     if (caster.ok) queries.turning.data.aim.set(caster.value, direction)
-    const facer = queries.facers.getHandle(cast.caster)
+    const facer = queries.facers.get(cast.caster)
     if (facer.ok) queries.facers.data.facing.set(facer.value, { direction, hold: effect.active + 0.2 })
     // A dart: she is carried along it (a push, as a lunge is), as far as the cut reaches before a wall.
     const carried = Math.min(effect.carries, Math.max(0, length - effect.width / 4))
-    const pushed = carried > 0 ? queries.leapers.getHandle(cast.caster) : undefined
+    const pushed = carried > 0 ? queries.leapers.get(cast.caster) : undefined
     if (pushed?.ok === true) {
       const push = scale(direction, carried * resources.tuning.get().knockback.decay)
       queries.leapers.data.knockback.update(pushed.value, (knockback) => ({ x: knockback.x + push.x, y: knockback.y + push.y }))
@@ -389,9 +389,9 @@ export const CastBlasts = Game.System("Shooter/CastBlasts", {
       remaining: effect.active,
       hit: []
     }]))
-    const caster = queries.turning.getHandle(cast.caster)
+    const caster = queries.turning.get(cast.caster)
     if (caster.ok) queries.turning.data.aim.set(caster.value, direction)
-    const facer = queries.facers.getHandle(cast.caster)
+    const facer = queries.facers.get(cast.caster)
     if (facer.ok) queries.facers.data.facing.set(facer.value, { direction, hold: effect.active + 0.2 })
   }
 })
@@ -414,12 +414,12 @@ export const CastPlunges = Game.System("Shooter/CastPlunges", {
     const landing = lands === null
       ? blast({ radius, arcDegrees: 360, active, power, element, knockback, hitStop, heavy })
       : nova({ radius, active, power, element, knockback, hitStop, heavy, clearsProjectiles: lands.clearsProjectiles, heals: lands.heals })
-    const caster = queries.facers.getHandle(cast.caster)
+    const caster = queries.facers.get(cast.caster)
     if (!caster.ok) continue
     const seconds = rise + dive
     queries.facers.data.facing.set(caster.value, { direction: cast.direction, hold: seconds + active + 0.2 })
     // Where she comes down: over low walls in her way, never past a tall one or the arena's edge.
-    const body = queries.hoppers.getHandle(cast.caster)
+    const body = queries.hoppers.get(cast.caster)
     const to = body.ok
       ? hopLanding(cast.from, cast.direction, distance, queries.hoppers.data.body.get(body.value).radius, tallWallBoxes(queries.walls), lowWallBoxes(queries.walls))
       : add(cast.from, scale(cast.direction, distance))
@@ -460,13 +460,13 @@ export const CastLeaps = Game.System("Shooter/CastLeaps", {
     }]))
     if (effect.leaves !== null) commands.spawnIn(RunScope, makeGround(effect.leaves, at, cast.atk, cast.charges))
     events.explosion.emit({ at, radius: effect.radius, faction: cast.faction, kind: "nova", heavy: effect.heavy, element: effect.element, skill: cast.skill })
-    const caster = queries.leapers.getHandle(cast.caster)
+    const caster = queries.leapers.get(cast.caster)
     if (caster.ok) {
       const away = scale(cast.direction, -effect.distance * decay)
       queries.leapers.data.knockback.update(caster.value, (push) => ({ x: push.x + away.x, y: push.y + away.y }))
-      if (effect.air > 0 && queries.teamMembers.getHandle(cast.caster).ok) commands.insert(caster.value, [Airborne, { remaining: effect.air, seconds: effect.air, kind: "leap", dive: null, glide: null, landing: [] }])
+      if (effect.air > 0 && queries.teamMembers.get(cast.caster).ok) commands.insert(caster.value, [Airborne, { remaining: effect.air, seconds: effect.air, kind: "leap", dive: null, glide: null, landing: [] }])
       // She keeps facing the way she was as she flies back.
-      const facer = queries.facers.getHandle(cast.caster)
+      const facer = queries.facers.get(cast.caster)
       if (facer.ok) queries.facers.data.facing.set(facer.value, { direction: cast.direction, hold: effect.air + 0.1 })
     }
   }
@@ -526,7 +526,7 @@ export const CastVortices = Game.System("Shooter/CastVortices", {
     const effect = cast.effect
     if (effect.kind !== "vortex") continue
     const soar = effect.soar
-    const rider = soar !== null && cast.skill !== null && cast.landing !== true ? queries.teamMembers.getHandle(cast.caster) : undefined
+    const rider = soar !== null && cast.skill !== null && cast.landing !== true ? queries.teamMembers.get(cast.caster) : undefined
     if (soar !== null && rider?.ok === true) {
       const seconds = soar.rise + soar.hang + soar.glide
       commands.insert(rider.value, [Airborne, { remaining: seconds, seconds, kind: "soar", dive: null, glide: { rise: soar.rise, seconds: soar.glide, speed: soar.speed }, landing: [] }])
