@@ -7,6 +7,8 @@
  * `UpdateAttacks`). All of it runs at the enemies' pace, and waits while
  * the elite is stunned.
  */
+import * as Command from "@typeonce/ritmo/Command"
+import { matches } from "./matches.ts"
 import * as Ops from "@typeonce/ritmo/Ops"
 import { blow, Elite, Enemy, Game, Hitbox, Position, RunScope, SlowMotion, Stunned, Time, Tuning, Velocity, CombatStats, Ground } from "../schema.ts"
 import { damageDealt } from "./build.ts"
@@ -27,30 +29,29 @@ export const UpdateElites = Game.System("Shooter/UpdateElites", {
     })
   },
   resources: { tuning: Game.System.readResource(Tuning), time: Game.System.readResource(Time), slowMotion: Game.System.readResource(SlowMotion) },
-  commands: Game.System.commands(Game.System.spawns(Ground, Hitbox))
+  commands: Command.allow(Command.spawns(Ground, Hitbox))
 }, ({ queries, resources, commands }) => {
   const tuning = resources.tuning.get()
   const rules = tuning.elites
   const dt = resources.time.get().dt * enemyPace(resources.slowMotion.get())
-  const { data } = queries.elites
-  for (const entity of queries.elites.each()) {
-    if (data.stunned.get(entity).remaining > 0) continue
-    const elite = data.elite.get(entity)
-    const at = data.position.get(entity)
-    const atk = data.stats.get(entity).atk
+  for (const entity of matches(queries.elites)) {
+    if (queries.elites.read(entity, "stunned").remaining > 0) continue
+    const elite = queries.elites.read(entity, "elite")
+    const at = queries.elites.read(entity, "position")
+    const atk = queries.elites.read(entity, "stats").atk
     if (elite.element === "fire" || elite.element === "water") {
       // A champion leaves no trail: it stays for waves, and would flood the floor.
-      if (data.enemy.get(entity).champion) continue
+      if (queries.elites.read(entity, "enemy").champion) continue
       // A pool every so often while it moves.
-      const velocity = data.velocity.get(entity)
+      const velocity = queries.elites.read(entity, "velocity")
       const moving = Ops.hypot(velocity.x, velocity.y) > 20
       const trail = elite.trail - (moving ? dt : 0)
       if (trail > 0) {
-        data.elite.set(entity, { ...elite, trail })
+        queries.elites.write(entity, "elite", { ...elite, trail })
         continue
       }
       commands.spawnIn(RunScope, makeGround({ element: elite.element, ...rules.trail[elite.element] }, at, atk, false))
-      data.elite.set(entity, { ...elite, trail: trail + rules.trailEvery })
+      queries.elites.write(entity, "elite", { ...elite, trail: trail + rules.trailEvery })
       continue
     }
     // Thunder: the discharge winds up where it stood, then strikes all around it.
@@ -58,7 +59,7 @@ export const UpdateElites = Game.System("Shooter/UpdateElites", {
     if (elite.charging !== null) {
       const remaining = elite.charging.remaining - dt
       if (remaining > 0) {
-        data.elite.set(entity, { ...elite, charging: { ...elite.charging, remaining } })
+        queries.elites.write(entity, "elite", { ...elite, charging: { ...elite.charging, remaining } })
         continue
       }
       commands.spawnIn(RunScope, Game.Command.spawn([Hitbox, {
@@ -68,15 +69,15 @@ export const UpdateElites = Game.System("Shooter/UpdateElites", {
           damage: damageDealt(atk, discharge.power),
           knockback: discharge.knockback,
           element: { id: "thunder", atk },
-          source: { attacker: Game.Entity.handle(entity.id, Position), label: { kind: "enemy", enemy: data.enemy.get(entity).kind, attack: "discharge" } }
+          source: { attacker: Game.Entity.handle(entity, Position), label: { kind: "enemy", enemy: queries.elites.read(entity, "enemy").kind, attack: "discharge" } }
         }),
         remaining: 0.08,
         hit: []
       }]))
-      data.elite.set(entity, { ...elite, charging: null, discharge: discharge.every })
+      queries.elites.write(entity, "elite", { ...elite, charging: null, discharge: discharge.every })
       continue
     }
     const until = elite.discharge - dt
-    data.elite.set(entity, until > 0 ? { ...elite, discharge: until } : { ...elite, discharge: 0, charging: { at, remaining: discharge.windup } })
+    queries.elites.write(entity, "elite", until > 0 ? { ...elite, discharge: until } : { ...elite, discharge: 0, charging: { at, remaining: discharge.windup } })
   }
 })

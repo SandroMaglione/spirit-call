@@ -19,6 +19,8 @@
  * that takes her off the ground (a plunge, a leap) keeps her in the air for
  * a moment (`Airborne`), acting on landing (`LandAirborne`).
  */
+import * as Command from "@typeonce/ritmo/Command"
+import { matches } from "./matches.ts"
 import { sweepCircle } from "@typeonce/ritmo-math/Collide2"
 import { add, clampLength, length as lengthOf, normalizeOr, rotate, scale, subtract, type Vec2 } from "@typeonce/ritmo-math/Vec2"
 import * as Ops from "@typeonce/ritmo/Ops"
@@ -164,11 +166,10 @@ export const ReadySkillsInPractice = Game.System("Shooter/ReadySkillsInPractice"
   const kind = tuning.challenges[resources.challenge.get()].objective.kind
   if (kind !== "training" && kind !== "practice") return
   const max = tuning.energy.max
-  const { data } = queries.team
-  for (const entity of queries.team.each()) {
-    if (data.energy.get(entity).current < max) data.energy.set(entity, { current: max })
-    const skills = data.skills.get(entity)
-    if (skills.special.cooldown > 0 || skills.ultimate.cooldown > 0) data.skills.set(entity, bySlot((slot) => ({ ...skills[slot], cooldown: 0 })))
+  for (const entity of matches(queries.team)) {
+    if (queries.team.read(entity, "energy").current < max) queries.team.write(entity, "energy", { current: max })
+    const skills = queries.team.read(entity, "skills")
+    if (skills.special.cooldown > 0 || skills.ultimate.cooldown > 0) queries.team.write(entity, "skills", bySlot((slot) => ({ ...skills[slot], cooldown: 0 })))
   }
 })
 
@@ -210,45 +211,44 @@ export const UseSkills = Game.System("Shooter/UseSkills", {
   const tuning = resources.tuning.get()
   const dt = resources.time.get().dt
   const held = resources.arrival.get().remaining > 0
-  const { data } = queries.player
-  for (const entity of queries.player.each()) {
-    const from = data.position.get(entity)
-    const slots = data.skills.get(entity)
-    const grounded = !data.airborne.has(entity) && !held
-    let energy = data.energy.get(entity).current
-    data.skills.set(entity, bySlot((slot) => {
+  for (const entity of matches(queries.player)) {
+    const from = queries.player.read(entity, "position")
+    const slots = queries.player.read(entity, "skills")
+    const grounded = queries.player.read(entity, "airborne") === undefined && !held
+    let energy = queries.player.read(entity, "energy").current
+    queries.player.write(entity, "skills", bySlot((slot) => {
       const { skill } = slots[slot]
       const spec: SkillSpec = tuning.skills[skill]
       const cooldown = Math.max(0, slots[slot].cooldown - dt)
       const input = controls.skills[slot]
       if (!input.pressed || !grounded || cooldown > 0 || energy < spec.energy) return { skill, cooldown }
       energy -= spec.energy
-      if (spec.invulnerability > 0) data.invulnerable.update(entity, (current) => ({ remaining: Math.max(current.remaining, spec.invulnerability) }))
+      if (spec.invulnerability > 0) queries.player.update(entity, "invulnerable", (current) => ({ remaining: Math.max(current.remaining, spec.invulnerability) }))
       const facing = skillAim(spec.effect).kind === "facing"
-      const direction = facing ? data.facing.get(entity).direction : normalizeOr(subtract(input.at, from), data.aim.get(entity))
+      const direction = facing ? queries.player.read(entity, "facing").direction : normalizeOr(subtract(input.at, from), queries.player.read(entity, "aim"))
       const cast: CastValue = {
-        caster: Game.Entity.handle(entity.id, Position),
+        caster: Game.Entity.handle(entity, Position),
         faction: "player",
-        atk: data.stats.get(entity).atk,
+        atk: queries.player.read(entity, "stats").atk,
         skill,
         effect: spec.effect,
         from,
         at: facing ? { x: from.x + direction.x, y: from.y + direction.y } : input.at,
         direction,
         charges: spec.energy === 0,
-        energyAction: spec.energy === 0 ? { key: `${entity.id}/${resources.time.get().step}/special`, base: tuning.energy.special } : undefined
+        energyAction: spec.energy === 0 ? { key: `${entity}/${resources.time.get().step}/special`, base: tuning.energy.special } : undefined
       }
       const moment = tuning.ultimate.moment
       if (slot === "ultimate" && moment > 0) {
         // Its moment: the world stands still (a hit-stop) while she calls it up; it goes off after (`ReleaseUltimates`).
-        const character = data.member.get(entity).character
+        const character = queries.player.read(entity, "member").character
         resources.moment.set({ remaining: moment, seconds: moment, cast: { ...cast, called: true }, character })
         resources.hitStop.update(({ remaining }) => ({ remaining: Math.max(remaining, moment) }))
         events.called.emit({ at: from, character, skill })
       } else events.cast.emit(cast)
       return { skill, cooldown: spec.cooldown }
     }))
-    data.energy.set(entity, { current: energy })
+    queries.player.write(entity, "energy", { current: energy })
   }
 })
 
@@ -289,22 +289,21 @@ export const LandAirborne = Game.System("Shooter/LandAirborne", {
   },
   resources: { time: Game.System.readResource(Time) },
   events: { cast: Game.System.writeEvent(Cast) },
-  commands: Game.System.commands(Game.System.removes(Airborne))
+  commands: Command.allow(Command.removes(Airborne))
 }, ({ queries, resources, events, commands }) => {
   const dt = resources.time.get().dt
-  const { data } = queries.airborne
-  for (const entity of queries.airborne.each()) {
-    const airborne = data.airborne.get(entity)
+  for (const entity of matches(queries.airborne)) {
+    const airborne = queries.airborne.read(entity, "airborne")
     const remaining = airborne.remaining - dt
-    if (remaining > 1e-9 && data.player.has(entity)) {
-      data.airborne.set(entity, { ...airborne, remaining })
+    if (remaining > 1e-9 && queries.airborne.read(entity, "player") !== undefined) {
+      queries.airborne.write(entity, "airborne", { ...airborne, remaining })
       continue
     }
     // Landed: no more flying this step (see `ControlPlayer`).
-    data.airborne.set(entity, { ...airborne, remaining: 0 })
+    queries.airborne.write(entity, "airborne", { ...airborne, remaining: 0 })
     commands.remove(entity, Airborne)
-    const at = data.position.get(entity)
-    if (!data.player.has(entity) || at === undefined) continue
+    const at = queries.airborne.read(entity, "position")
+    if (queries.airborne.read(entity, "player") === undefined || at === undefined) continue
     for (const cast of airborne.landing) events.cast.emit({ ...cast, from: at, at: { x: at.x + cast.direction.x, y: at.y + cast.direction.y }, landing: true })
   }
 })
@@ -335,7 +334,7 @@ export const CastCuts = Game.System("Shooter/CastCuts", {
   queries: { walls: Walls, turning: Turning, facers: Facers, leapers: Leapers },
   resources: { tuning: Game.System.readResource(Tuning) },
   events: { cast: Game.System.readEvent(Cast) },
-  commands: Game.System.commands(Game.System.spawns(Ground, Hitbox))
+  commands: Command.allow(Command.spawns(Ground, Hitbox))
 }, ({ queries, resources, events, commands }) => {
   for (const cast of events.cast.all()) {
     const effect = cast.effect
@@ -358,16 +357,16 @@ export const CastCuts = Game.System("Shooter/CastCuts", {
       hit: [],
       pushAlong: direction
     }]))
-    const caster = queries.turning.getHandle(cast.caster)
-    if (caster.ok) queries.turning.data.aim.set(caster.value, direction)
-    const facer = queries.facers.getHandle(cast.caster)
-    if (facer.ok) queries.facers.data.facing.set(facer.value, { direction, hold: effect.active + 0.2 })
+    const caster = queries.turning.get(cast.caster)
+    if (caster.ok) queries.turning.write(caster.value, "aim", direction)
+    const facer = queries.facers.get(cast.caster)
+    if (facer.ok) queries.facers.write(facer.value, "facing", { direction, hold: effect.active + 0.2 })
     // A dart: she is carried along it (a push, as a lunge is), as far as the cut reaches before a wall.
     const carried = Math.min(effect.carries, Math.max(0, length - effect.width / 4))
-    const pushed = carried > 0 ? queries.leapers.getHandle(cast.caster) : undefined
+    const pushed = carried > 0 ? queries.leapers.get(cast.caster) : undefined
     if (pushed?.ok === true) {
       const push = scale(direction, carried * resources.tuning.get().knockback.decay)
-      queries.leapers.data.knockback.update(pushed.value, (knockback) => ({ x: knockback.x + push.x, y: knockback.y + push.y }))
+      queries.leapers.update(pushed.value, "knockback", (knockback) => ({ x: knockback.x + push.x, y: knockback.y + push.y }))
     }
   }
 })
@@ -376,7 +375,7 @@ export const CastCuts = Game.System("Shooter/CastCuts", {
 export const CastBlasts = Game.System("Shooter/CastBlasts", {
   queries: { turning: Turning, facers: Facers },
   events: { cast: Game.System.readEvent(Cast) },
-  commands: Game.System.commands(Game.System.spawns(Hitbox))
+  commands: Command.allow(Command.spawns(Hitbox))
 }, ({ queries, events, commands }) => {
   for (const cast of events.cast.all()) {
     const effect = cast.effect
@@ -389,10 +388,10 @@ export const CastBlasts = Game.System("Shooter/CastBlasts", {
       remaining: effect.active,
       hit: []
     }]))
-    const caster = queries.turning.getHandle(cast.caster)
-    if (caster.ok) queries.turning.data.aim.set(caster.value, direction)
-    const facer = queries.facers.getHandle(cast.caster)
-    if (facer.ok) queries.facers.data.facing.set(facer.value, { direction, hold: effect.active + 0.2 })
+    const caster = queries.turning.get(cast.caster)
+    if (caster.ok) queries.turning.write(caster.value, "aim", direction)
+    const facer = queries.facers.get(cast.caster)
+    if (facer.ok) queries.facers.write(facer.value, "facing", { direction, hold: effect.active + 0.2 })
   }
 })
 
@@ -405,7 +404,7 @@ export const CastBlasts = Game.System("Shooter/CastBlasts", {
 export const CastPlunges = Game.System("Shooter/CastPlunges", {
   queries: { walls: Walls, facers: Facers, hoppers: Hoppers },
   events: { cast: Game.System.readEvent(Cast) },
-  commands: Game.System.commands(Game.System.inserts(Airborne))
+  commands: Command.allow(Command.inserts(Airborne))
 }, ({ queries, events, commands }) => {
   for (const cast of events.cast.all()) {
     const effect = cast.effect
@@ -414,14 +413,14 @@ export const CastPlunges = Game.System("Shooter/CastPlunges", {
     const landing = lands === null
       ? blast({ radius, arcDegrees: 360, active, power, element, knockback, hitStop, heavy })
       : nova({ radius, active, power, element, knockback, hitStop, heavy, clearsProjectiles: lands.clearsProjectiles, heals: lands.heals })
-    const caster = queries.facers.getHandle(cast.caster)
+    const caster = queries.facers.get(cast.caster)
     if (!caster.ok) continue
     const seconds = rise + dive
-    queries.facers.data.facing.set(caster.value, { direction: cast.direction, hold: seconds + active + 0.2 })
+    queries.facers.write(caster.value, "facing", { direction: cast.direction, hold: seconds + active + 0.2 })
     // Where she comes down: over low walls in her way, never past a tall one or the arena's edge.
-    const body = queries.hoppers.getHandle(cast.caster)
+    const body = queries.hoppers.get(cast.caster)
     const to = body.ok
-      ? hopLanding(cast.from, cast.direction, distance, queries.hoppers.data.body.get(body.value).radius, tallWallBoxes(queries.walls), lowWallBoxes(queries.walls))
+      ? hopLanding(cast.from, cast.direction, distance, queries.hoppers.read(body.value, "body").radius, tallWallBoxes(queries.walls), lowWallBoxes(queries.walls))
       : add(cast.from, scale(cast.direction, distance))
     commands.insert(caster.value, [Airborne, {
       remaining: seconds,
@@ -444,7 +443,7 @@ export const CastLeaps = Game.System("Shooter/CastLeaps", {
   queries: { leapers: Leapers, teamMembers: TeamMembers, facers: Facers },
   resources: { tuning: Game.System.readResource(Tuning) },
   events: { cast: Game.System.readEvent(Cast), explosion: Game.System.writeEvent(Explosion) },
-  commands: Game.System.commands(Game.System.spawns(Ground, Hitbox), Game.System.inserts(Airborne))
+  commands: Command.allow(Command.spawns(Ground, Hitbox), Command.inserts(Airborne))
 }, ({ queries, resources, events, commands }) => {
   const decay = resources.tuning.get().knockback.decay
   for (const cast of events.cast.all()) {
@@ -460,14 +459,14 @@ export const CastLeaps = Game.System("Shooter/CastLeaps", {
     }]))
     if (effect.leaves !== null) commands.spawnIn(RunScope, makeGround(effect.leaves, at, cast.atk, cast.charges))
     events.explosion.emit({ at, radius: effect.radius, faction: cast.faction, kind: "nova", heavy: effect.heavy, element: effect.element, skill: cast.skill })
-    const caster = queries.leapers.getHandle(cast.caster)
+    const caster = queries.leapers.get(cast.caster)
     if (caster.ok) {
       const away = scale(cast.direction, -effect.distance * decay)
-      queries.leapers.data.knockback.update(caster.value, (push) => ({ x: push.x + away.x, y: push.y + away.y }))
-      if (effect.air > 0 && queries.teamMembers.getHandle(cast.caster).ok) commands.insert(caster.value, [Airborne, { remaining: effect.air, seconds: effect.air, kind: "leap", dive: null, glide: null, landing: [] }])
+      queries.leapers.update(caster.value, "knockback", (push) => ({ x: push.x + away.x, y: push.y + away.y }))
+      if (effect.air > 0 && queries.teamMembers.get(cast.caster).ok) commands.insert(caster.value, [Airborne, { remaining: effect.air, seconds: effect.air, kind: "leap", dive: null, glide: null, landing: [] }])
       // She keeps facing the way she was as she flies back.
-      const facer = queries.facers.getHandle(cast.caster)
-      if (facer.ok) queries.facers.data.facing.set(facer.value, { direction: cast.direction, hold: effect.air + 0.1 })
+      const facer = queries.facers.get(cast.caster)
+      if (facer.ok) queries.facers.write(facer.value, "facing", { direction: cast.direction, hold: effect.air + 0.1 })
     }
   }
 })
@@ -475,7 +474,7 @@ export const CastLeaps = Game.System("Shooter/CastLeaps", {
 /** Lobbed skills: thrown toward the aim, clamped to their range, over walls. */
 export const CastLobs = Game.System("Shooter/CastLobs", {
   events: { cast: Game.System.readEvent(Cast) },
-  commands: Game.System.commands(Game.System.spawns(Lobbed))
+  commands: Command.allow(Command.spawns(Lobbed))
 }, ({ events, commands }) => {
   for (const cast of events.cast.all()) {
     const effect = cast.effect
@@ -497,7 +496,7 @@ export const CastLobs = Game.System("Shooter/CastLobs", {
  */
 export const CastBarrages = Game.System("Shooter/CastBarrages", {
   events: { cast: Game.System.readEvent(Cast) },
-  commands: Game.System.commands(Game.System.spawns(Lobbed))
+  commands: Command.allow(Command.spawns(Lobbed))
 }, ({ events, commands }) => {
   for (const cast of events.cast.all()) {
     const effect = cast.effect
@@ -520,13 +519,13 @@ export const CastBarrages = Game.System("Shooter/CastBarrages", {
 export const CastVortices = Game.System("Shooter/CastVortices", {
   queries: { teamMembers: TeamMembers },
   events: { cast: Game.System.readEvent(Cast) },
-  commands: Game.System.commands(Game.System.spawns(Vortex), Game.System.inserts(Airborne))
+  commands: Command.allow(Command.spawns(Vortex), Command.inserts(Airborne))
 }, ({ queries, events, commands }) => {
   for (const cast of events.cast.all()) {
     const effect = cast.effect
     if (effect.kind !== "vortex") continue
     const soar = effect.soar
-    const rider = soar !== null && cast.skill !== null && cast.landing !== true ? queries.teamMembers.getHandle(cast.caster) : undefined
+    const rider = soar !== null && cast.skill !== null && cast.landing !== true ? queries.teamMembers.get(cast.caster) : undefined
     if (soar !== null && rider?.ok === true) {
       const seconds = soar.rise + soar.hang + soar.glide
       commands.insert(rider.value, [Airborne, { remaining: seconds, seconds, kind: "soar", dive: null, glide: { rise: soar.rise, seconds: soar.glide, speed: soar.speed }, landing: [] }])
@@ -567,41 +566,39 @@ export const UpdateVortices = Game.System("Shooter/UpdateVortices", {
   },
   resources: { tuning: Game.System.readResource(Tuning), time: Game.System.readResource(Time) },
   events: { damage: Game.System.writeEvent(Damage) },
-  commands: Game.System.commands(Game.System.despawns(Vortex))
+  commands: Command.allow(Command.despawns(Vortex))
 }, ({ queries, resources, events, commands }) => {
   const dt = resources.time.get().dt
   const tuning = resources.tuning.get()
   const decay = tuning.elements.swept.decay
-  const { data } = queries.vortices
-  for (const entity of queries.vortices.each()) {
-    const vortex = data.vortex.get(entity)
+  for (const entity of matches(queries.vortices)) {
+    const vortex = queries.vortices.read(entity, "vortex")
     const { effect, center } = vortex
     // What its strikes carry: the element it took on, else its own.
     const struck: Blow = { ...vortex.blow, knockback: 0 }
     let nextTick = vortex.nextTick - dt
     if (nextTick <= 1e-9) {
       nextTick += effect.tick
-      const targets = queries.targets.data
-      for (const target of queries.targets.each()) {
-        const hurtbox = targets.hurtbox.get(target)
+      for (const target of matches(queries.targets)) {
+        const hurtbox = queries.targets.read(target, "hurtbox")
         if (hurtbox.faction === vortex.faction) continue
-        const invulnerable = targets.invulnerable.get(target)
+        const invulnerable = queries.targets.read(target, "invulnerable")
         if (invulnerable !== undefined && invulnerable.remaining > 0) continue
-        const at = targets.position.get(target)
+        const at = queries.targets.read(target, "position")
         const distance = Ops.hypot(center.x - at.x, center.y - at.y)
         if (distance > effect.radius + hurtbox.radius) continue
         const direction = normalizeOr(subtract(center, at), { x: 0, y: 0 })
-        const found = targets.enemy.get(target)
+        const found = queries.targets.read(target, "enemy")
         const enemy = found !== undefined ? found.kind : undefined
         const push = effect.pull * distance * decay * knockbackTaken(tuning, enemy, found !== undefined && found.champion)
-        targets.knockback.update(target, (current) => ({ x: current.x + direction.x * push, y: current.y + direction.y * push }))
+        queries.targets.update(target, "knockback", (current) => ({ x: current.x + direction.x * push, y: current.y + direction.y * push }))
         if (effect.power <= 0) continue
-        events.damage.emit({ target: Game.Entity.handle(target.id, Health), faction: vortex.faction, direction, blow: struck })
+        events.damage.emit({ target: Game.Entity.handle(target, Health), faction: vortex.faction, direction, blow: struck })
       }
     }
     const remaining = vortex.remaining - dt
     if (remaining <= 0) commands.despawn(entity)
-    else data.vortex.set(entity, { ...vortex, remaining, nextTick })
+    else queries.vortices.write(entity, "vortex", { ...vortex, remaining, nextTick })
   }
 })
 
@@ -610,17 +607,16 @@ export const UpdateLobbed = Game.System("Shooter/UpdateLobbed", {
   queries: { lobbed: Game.Query({ selection: { lobbed: Game.Query.write(Lobbed) } }) },
   resources: { time: Game.System.readResource(Time), slowMotion: Game.System.readResource(SlowMotion) },
   events: { explosion: Game.System.writeEvent(Explosion) },
-  commands: Game.System.commands(Game.System.spawns(Ground, Hitbox), Game.System.despawns(Lobbed))
+  commands: Command.allow(Command.spawns(Ground, Hitbox), Command.despawns(Lobbed))
 }, ({ queries, resources, events, commands }) => {
   const dt = resources.time.get().dt
-  const { data } = queries.lobbed
-  for (const entity of queries.lobbed.each()) {
-    const lobbed = data.lobbed.get(entity)
+  for (const entity of matches(queries.lobbed)) {
+    const lobbed = queries.lobbed.read(entity, "lobbed")
     const { effect } = lobbed
     // An enemy's bomb flies at the enemies' pace (slower in slow motion).
     const elapsed = lobbed.elapsed + dt * paceOf(resources.slowMotion.get(), lobbed.faction)
     if (elapsed < effect.flightTime + effect.fuse) {
-      data.lobbed.set(entity, { ...lobbed, elapsed })
+      queries.lobbed.write(entity, "lobbed", { ...lobbed, elapsed })
       continue
     }
     commands.despawn(entity)
@@ -643,7 +639,7 @@ export const UpdateLobbed = Game.System("Shooter/UpdateLobbed", {
 export const CastNovas = Game.System("Shooter/CastNovas", {
   queries: { projectiles: Game.Query({ selection: { position: Game.Query.read(Position), projectile: Game.Query.read(Projectile) } }) },
   events: { cast: Game.System.readEvent(Cast), explosion: Game.System.writeEvent(Explosion), impact: Game.System.writeEvent(Impact) },
-  commands: Game.System.commands(Game.System.spawns(Hitbox), Game.System.despawns(Projectile))
+  commands: Command.allow(Command.spawns(Hitbox), Command.despawns(Projectile))
 }, ({ queries, events, commands }) => {
   for (const cast of events.cast.all()) {
     const effect = cast.effect
@@ -658,11 +654,10 @@ export const CastNovas = Game.System("Shooter/CastNovas", {
     }]))
     events.explosion.emit({ at, radius: effect.radius, faction: cast.faction, kind: "nova", heavy: effect.heavy, element: effect.element, skill: cast.skill })
     if (!effect.clearsProjectiles) continue
-    const { data } = queries.projectiles
-    for (const entity of queries.projectiles.each()) {
-      const projectile = data.projectile.get(entity)
+    for (const entity of matches(queries.projectiles)) {
+      const projectile = queries.projectiles.read(entity, "projectile")
       if (projectile.faction === cast.faction) continue
-      const position = data.position.get(entity)
+      const position = queries.projectiles.read(entity, "position")
       if ((position.x - at.x) ** 2 + (position.y - at.y) ** 2 > effect.radius * effect.radius) continue
       commands.despawn(entity)
       events.impact.emit({ at: position, faction: projectile.faction, wall: false, shielded: false })

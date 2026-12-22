@@ -5,6 +5,7 @@
  * nothing of the run; the run's result carries it to the shell, which a
  * playtest build sends on (see docs/playtest.md).
  */
+import { matches } from "./matches.ts"
 import type { CharacterId } from "../content/characters.ts"
 import type { SkillId } from "../content/skills.ts"
 import { Action, Cast, Game, Hit, Member, Run, RunLog, Waves } from "../schema.ts"
@@ -42,7 +43,7 @@ export const RecordRunLog = Game.System("Shooter/RecordRunLog", {
   const before = resources.log.get()
   if (hits.length === 0 && casts.length === 0 && actions.length === 0 && (wave === 0 || before.waves.at(-1)?.wave === wave)) return
   const now = resources.run.get().time
-  const characters = new Map<number, CharacterId>(queries.members.each().map((entity) => [entity.id, queries.members.data.member.get(entity).character]))
+  const characters = new Map<number, CharacterId>(matches(queries.members).map((entity) => [entity, queries.members.read(entity, "member").character]))
   let log = before
 
   // A wave begun: its own line.

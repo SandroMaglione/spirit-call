@@ -1,5 +1,5 @@
 import { effect, signal } from "@preact/signals"
-import { FixedLoop, Result } from "@typeonce/ritmo"
+import { Debug, Events, FixedLoop, Result } from "@typeonce/ritmo"
 import { BrowserHostClock, BrowserTickSource, Keyboard, Pointer, Touch } from "@typeonce/ritmo-browser"
 
 import { keyBindings, pointerBindings, scriptedPartyTaps, touchLayout, touchNames } from "./config/input.ts"
@@ -35,7 +35,7 @@ import { createTuningPanel, loadSavedTuning } from "./presentation/tuning-panel.
 import { initialMachines, initialResources } from "./runtime.ts"
 import { initialControls } from "./features/input.ts"
 import { newAccount } from "./content/account.ts"
-import { UiRequest, FrameContext, Game, KeyboardInput, PartyInput, PointerInput, TouchInput, RenderClock, RenderHost, Sounds } from "./schema.ts"
+import { UiRequest, FrameContext, Game, KeyboardInput, PartyInput, PointerInput, TouchInput, TouchPad, RenderClock, RenderHost, Sounds } from "./schema.ts"
 import { RenderNodes } from "./presentation/render-nodes.ts"
 import type { FrameContextValue, RenderClockValue, RunResultValue } from "./schema.ts"
 import { fixedUpdate, setup } from "./schedules.ts"
@@ -225,7 +225,7 @@ const start = async (mount: HTMLElement) => {
   /** Takes the player from the tutorial (done or skipped) to the menu; it counts as done. */
   const leaveTutorial = () => {
     shell.finishTutorial()
-    runtime.send(UiRequest, { kind: "leave" })
+    Events.send(runtime, UiRequest, { kind: "leave" })
   }
   // Completion is saved at once; the win screen stays until the player chooses where to go.
   effect(() => {
@@ -273,7 +273,7 @@ const start = async (mount: HTMLElement) => {
       uiStore.play.value = play
       uiStore.extra.value = null
       // An audition lends its character alone, at its level (see `entryTeam`).
-      runtime.send(UiRequest, { kind: "start", team: entryTeam(tuning, selected.value, play, team), ...encounterOf(tuning, play, selected.value) })
+      Events.send(runtime, UiRequest, { kind: "start", team: entryTeam(tuning, selected.value, play, team), ...encounterOf(tuning, play, selected.value) })
     },
     enterExtra: (team, aspects, extra, relics = uiStore.account.peek().selection.relics) => {
       const account = uiStore.account.value
@@ -283,7 +283,7 @@ const start = async (mount: HTMLElement) => {
       uiStore.extra.value = extra
       // A trial: her alone, at the party's level (owned or not), on the Training Ground.
       const level = teamLevel(tuning, account, team)
-      runtime.send(UiRequest, {
+      Events.send(runtime, UiRequest, {
         kind: "start",
         // Not saved: the draft's aspects and relics, as far as the rules allow.
         team: extra.kind === "trial" ? [{ character: extra.character, level }] : teamOf(tuning, account, team, validAspects(tuning, account, team, aspects), validRelics(tuning, account, team, relics)),
@@ -301,22 +301,22 @@ const start = async (mount: HTMLElement) => {
     },
     train: (character) => change(() => shell.train(character), `${tuning.characters[character].name} leveled up`),
     ascend: (character) => change(() => shell.ascend(character), `${tuning.characters[character].name} ascended`),
-    retry: () => runtime.send(UiRequest, { kind: "retry" }),
+    retry: () => Events.send(runtime, UiRequest, { kind: "retry" }),
     menu: () => {
       // Leaving the tutorial from the in-game menu skips it.
       if (uiStore.extra.peek()?.kind === "tutorial") shell.finishTutorial()
-      runtime.send(UiRequest, { kind: "menu" })
+      Events.send(runtime, UiRequest, { kind: "menu" })
     },
     playTutorial: () => {
       playing = null
       recording = false
       uiStore.play.value = null
       uiStore.extra.value = { kind: "tutorial" }
-      runtime.send(UiRequest, { kind: "start", team: tutorialTeam(), challenge: "tutorial", enemyLevel: 1 })
+      Events.send(runtime, UiRequest, { kind: "start", team: tutorialTeam(), challenge: "tutorial", enemyLevel: 1 })
     },
     skipTutorial: () => leaveTutorial(),
-    pause: () => runtime.send(UiRequest, { kind: "pause" }),
-    resume: () => runtime.send(UiRequest, { kind: "resume" }),
+    pause: () => Events.send(runtime, UiRequest, { kind: "pause" }),
+    resume: () => Events.send(runtime, UiRequest, { kind: "resume" }),
     setMuted: (muted) => {
       sounds.setMuted(muted)
       shell.changeSettings({ muted })
@@ -372,6 +372,7 @@ const start = async (mount: HTMLElement) => {
   effect(() => {
     if (uiStore.paused.value || uiStore.flow.value !== "Playing") input.cancel()
   })
+  const touchControls = perfScene === undefined ? touch : Touch.scripted(touchNames, [])
   const clock: RenderClockValue = { alpha: 0, frameSeconds: 0 }
   // The HUD's menu button opens the in-game menu (as Esc does); M mutes anywhere, unless the player put an action on it.
   const menuButton = browser.host.hud.menu
@@ -396,7 +397,8 @@ const start = async (mount: HTMLElement) => {
       // `?perf` plays its script instead of the devices.
       Game.Runtime.service(KeyboardInput, perfScene === undefined ? keyboard : Keyboard.scripted(keyBindings, perfScene.keys)),
       Game.Runtime.service(PointerInput, perfScene === undefined ? pointer : Pointer.scripted(pointerBindings, perfScene.pointer)),
-      Game.Runtime.service(TouchInput, perfScene === undefined ? touch : Touch.scripted(touchNames, [])),
+      Game.Runtime.service(TouchInput, touchControls),
+      Game.Runtime.service(TouchPad, touchControls),
       Game.Runtime.service(PartyInput, perfScene === undefined ? browser.party : scriptedPartyTaps([])),
       Game.Runtime.service(FrameContext, frameContext),
       Game.Runtime.service(RenderClock, clock),
@@ -412,8 +414,8 @@ const start = async (mount: HTMLElement) => {
       ...(practice === undefined ? {} : { Practice: practice })
     },
     machines: initialMachines(flow),
-    // The debug handle costs nothing until a trace listener is attached.
-    debug: { hostClock: BrowserHostClock.make(window) }
+    // For the console and the dev panel (see `__game`): a release build leaves the engine's debug code out.
+    debug: dev ? Debug.enable({ hostClock: BrowserHostClock.make(window) }) : undefined
   })
   if (!madeRuntime.ok) throw new Error(`Simulation resources are invalid: ${JSON.stringify(madeRuntime.error)}`)
   const runtime = madeRuntime.value
@@ -426,7 +428,7 @@ const start = async (mount: HTMLElement) => {
     browser.host.comfort.shake = shakeScale[comfort.shake]
     browser.host.comfort.reducedMotion = comfort.reducedMotion
     setMotion(comfort.reducedMotion)
-    runtime.send(UiRequest, { kind: "controlOptions", options: { aimAssist: comfort.aimAssist } })
+    Events.send(runtime, UiRequest, { kind: "controlOptions", options: { aimAssist: comfort.aimAssist } })
   }
   applyComfort()
   /** Applies the player's own keys: what the keyboard listens to, and the names shown in the arena. */
@@ -449,12 +451,21 @@ const start = async (mount: HTMLElement) => {
 
   // One fixed step: dev commands (tuning edits, spawns), the simulation, the (usually empty) stress top-up, and `?charged`'s full energy.
   // `?perf`: the scene's step, as the Node benchmark and the determinism test run it (and a count of its hits).
-  const step = perfScene !== undefined
-    ? Game.Schedule(fixedUpdate, perfScene.keep, KeepCharged, Game.Schedule.applyDeferred(), perfScene.count)
-    : chargedFromQuery(devQuery)
-    ? Game.Schedule(ApplyDevCommands, fixedUpdate, stress.topUp, KeepCharged, Game.Schedule.applyDeferred())
-    : Game.Schedule(ApplyDevCommands, fixedUpdate, stress.topUp, Game.Schedule.applyDeferred())
-  // Name the schedule objects actually ticked: `step` wraps fixedUpdate.
+  // Each is ticked under its own type: the engine checks a schedule's order, which it cannot do for "one of three".
+  const stepper = () => {
+    if (perfScene !== undefined) {
+      const scene = Game.Schedule(fixedUpdate, perfScene.keep, KeepCharged, Game.Schedule.applyDeferred(), perfScene.count)
+      return () => runtime.tick(scene)
+    }
+    if (chargedFromQuery(devQuery)) {
+      const charged = Game.Schedule(ApplyDevCommands, fixedUpdate, stress.topUp, KeepCharged, Game.Schedule.applyDeferred())
+      return () => runtime.tick(charged)
+    }
+    const plain = Game.Schedule(ApplyDevCommands, fixedUpdate, stress.topUp, Game.Schedule.applyDeferred())
+    return () => runtime.tick(plain)
+  }
+  const tickStep = stepper()
+  // Name the schedule objects actually ticked: each step wraps fixedUpdate.
   // A handle for inspecting the running game from the console: dev builds only.
   if (dev) Object.assign(window, { __game: { runtime, pointer, keyboard, touch, sounds, host: browser.host } })
 
@@ -478,7 +489,7 @@ const start = async (mount: HTMLElement) => {
       // A step that throws stops the loop as a failed one does (see `onFailure`).
       let result: ReturnType<typeof runtime.tick>
       try {
-        result = runtime.tick(step)
+        result = tickStep()
       } catch (error) {
         return Result.failure(error)
       }

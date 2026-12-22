@@ -1,3 +1,5 @@
+import * as Inspector from "@typeonce/ritmo/Inspector"
+import { matches } from "../src/features/matches.ts"
 import { describe, expect, it } from "vitest"
 import { length, normalizeOr, type Vec2 } from "@typeonce/ritmo-math/Vec2"
 
@@ -12,9 +14,8 @@ import { cursorAt, start, steps, plainAttack } from "./helpers.ts"
 const Body = Game.Inspector("Test/Facing", {
   queries: { player: Game.Query({ selection: { aim: Game.Query.read(Aim), facing: Game.Query.read(Facing), velocity: Game.Query.read(Velocity) }, with: [Player] }) }
 }, ({ queries }) => {
-  const player = queries.player.each()[0]!
-  const { data } = queries.player
-  return { aim: data.aim.get(player), facing: data.facing.get(player).direction, velocity: data.velocity.get(player) }
+  const player = matches(queries.player)[0]!
+  return { aim: queries.player.read(player, "aim"), facing: queries.player.read(player, "facing").direction, velocity: queries.player.read(player, "velocity") }
 })
 
 const along = (a: Vec2, b: Vec2): number => a.x * b.x + a.y * b.y
@@ -34,7 +35,7 @@ describe("facing (as in Death's Door)", () => {
   it("faces where she runs, while she aims at the cursor", () => {
     const run = running(undefined)
     run.step(20)
-    const body = run.runtime.inspect(Body)
+    const body = Inspector.run(run.runtime, Body)
     expect(body.aim.x).toBeGreaterThan(0.99)
     expect(along(body.facing, normalizeOr(body.velocity, { x: 0, y: 0 }))).toBeGreaterThan(0.99)
     expect(along(body.facing, body.aim)).toBeLessThan(0.9)
@@ -43,10 +44,10 @@ describe("facing (as in Death's Door)", () => {
   it("turns to the cursor to strike, then back to her run once the move recovers", () => {
     const run = running(20)
     run.step(22)
-    const striking = run.runtime.inspect(Body)
+    const striking = Inspector.run(run.runtime, Body)
     expect(along(striking.facing, striking.aim)).toBeGreaterThan(0.99)
     run.step(steps(plainAttack(defaultTuning, "blade").combo[0]!.recovery + 0.2))
-    const after = run.runtime.inspect(Body)
+    const after = Inspector.run(run.runtime, Body)
     expect(along(after.facing, normalizeOr(after.velocity, { x: 0, y: 0 }))).toBeGreaterThan(0.99)
   })
 })
@@ -57,9 +58,9 @@ describe("attacking is a commitment", () => {
   it("runs slower while a move recovers", () => {
     const run = running(30)
     run.step(29)
-    expect(length(run.runtime.inspect(Body).velocity)).toBeCloseTo(speed, 0)
+    expect(length(Inspector.run(run.runtime, Body).velocity)).toBeCloseTo(speed, 0)
     run.step(10)
-    expect(length(run.runtime.inspect(Body).velocity)).toBeCloseTo(speed * plainAttack(defaultTuning, "blade").attackingSpeed, 0)
+    expect(length(Inspector.run(run.runtime, Body).velocity)).toBeCloseTo(speed * plainAttack(defaultTuning, "blade").attackingSpeed, 0)
   })
 
   it("stands still through a heavy move", () => {
@@ -67,7 +68,7 @@ describe("attacking is a commitment", () => {
     const heavy = tuningWith({ classes: { blade: { plain: { combo: [{ ...first!, heavy: true }, ...rest] } } } })
     const run = running(30, heavy)
     run.step(39)
-    expect(length(run.runtime.inspect(Body).velocity)).toBeLessThan(1)
+    expect(length(Inspector.run(run.runtime, Body).velocity)).toBeLessThan(1)
   })
 })
 

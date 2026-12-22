@@ -3,6 +3,7 @@
  * shields, wards, armor, bursts about to go off, active hitboxes, lobbed skills,
  * whirls, totems, thrown discs, and spawn warnings.
  */
+import { matches } from "../features/matches.ts"
 import { lerp } from "@typeonce/ritmo-math/Vec2"
 import { engine } from "../config/tuning.ts"
 import { projection, view } from "../config/view.ts"
@@ -54,9 +55,8 @@ export const DrawTelegraphs = Game.System("Shooter/DrawTelegraphs", {
   g.clear()
   const tuning = resources.tuning.get()
   const now = performance.now() / 1000
-  const pools = queries.pools.data
-  for (const entity of queries.pools.each()) {
-    const pool = pools.ground.get(entity)
+  for (const entity of matches(queries.pools)) {
+    const pool = queries.pools.read(entity, "ground")
     // An arena hazard is a place of its own, laid into the floor (see `presentation/hazards.ts`).
     if (pool.timer === null) continue
     const color = view.elements[pool.element]
@@ -71,11 +71,10 @@ export const DrawTelegraphs = Game.System("Shooter/DrawTelegraphs", {
       g.fillCircle(pool.center.x, pool.center.y, pool.radius * 0.6, view.pools.fireCore, 0.18 * pulse * fade)
     }
   }
-  const attackers = queries.attackers.data
-  for (const entity of queries.attackers.each()) {
-    const attacker = attackers.attacker.get(entity)
-    const spec = currentAttack(tuning, attackers.enemy.get(entity), attacker)
-    if (spec === undefined || attacker.area === null || attackers.phase.get(entity)._tag !== "windup") continue
+  for (const entity of matches(queries.attackers)) {
+    const attacker = queries.attackers.read(entity, "attacker")
+    const spec = currentAttack(tuning, queries.attackers.read(entity, "enemy"), attacker)
+    if (spec === undefined || attacker.area === null || queries.attackers.read(entity, "phase")._tag !== "windup") continue
     const area = attacker.area
     // A shot shows no line: the shot itself is the warning.
     if (area.kind === "line") continue
@@ -84,30 +83,31 @@ export const DrawTelegraphs = Game.System("Shooter/DrawTelegraphs", {
     const tracking = !aimLocked(spec, "windup", attacker.elapsed)
     // A gust shows as wind: what it does is push. A call for help, as the spawn warnings of what it calls.
     // A turned one's (see `Turned`) in her side's color: it is not coming for her.
-    const practiceWindow = tuning.enemies[attackers.enemy.get(entity).kind].perfectDodgeWindow
+    const practiceWindow = tuning.enemies[queries.attackers.read(entity, "enemy").kind].perfectDodgeWindow
     // The practice partner teaches timing explicitly: gold during its forgiving dodge window.
-    const practiceCue = practiceWindow !== null && (spec.windup - attacker.elapsed) * (attackers.enemy.get(entity).windup ?? 1) <= practiceWindow
-    const color = practiceCue ? view.telegraphLocked : attackers.turned.has(entity) ? view.turned.glow : spec.kind === "call" ? view.spawnWarning : spec.kind === "gust" ? view.elements.wind : spec.element !== null ? view.elements[spec.element] : tracking || spec.kind !== "beam" ? view.telegraph : view.telegraphLocked
+    const practiceCue = practiceWindow !== null && (spec.windup - attacker.elapsed) * (queries.attackers.read(entity, "enemy").windup ?? 1) <= practiceWindow
+    const color = practiceCue ? view.telegraphLocked : queries.attackers.read(entity, "turned") !== undefined ? view.turned.glow : spec.kind === "call" ? view.spawnWarning : spec.kind === "gust" ? view.elements.wind : spec.element !== null ? view.elements[spec.element] : tracking || spec.kind !== "beam" ? view.telegraph : view.telegraphLocked
     // Where, never when: no fill counting down to the hit (its timing is read from its body).
     drawArea(g, area, 0, practiceCue ? { color, fill: 0.3, outline: 1 } : tracking ? { color, fill: 0.05, outline: 0.35 } : { color, fill: 0.12, outline: 0.75 })
     // A blink: a ring around where it stands, as its mark shows where it will land.
     if (spec.kind === "blink") {
-      const at = attackers.position.get(entity)
-      g.strokeCircle(at.x, at.y, attackers.body.get(entity).radius + 14, 3, color, 0.8)
+      const at = queries.attackers.read(entity, "position")
+      g.strokeCircle(at.x, at.y, queries.attackers.read(entity, "body").radius + 14, 3, color, 0.8)
     }
   }
 
   // Wards: the tether from the warder to its ally, growing while it forms, then steady and pulsing; a ring under
   // the ally it holds. Crossing it cuts it.
-  const enemyBodies = queries.enemyBodies.data
-  const bodies = new Map<number, { at: { x: number; y: number }; radius: number }>(queries.enemyBodies.each().map((entity) => [entity.id, { at: lerp(enemyBodies.previous.get(entity), enemyBodies.position.get(entity), services.clock.alpha), radius: enemyBodies.body.get(entity).radius }]))
-  const wards = queries.wards.data
-  for (const entity of queries.wards.each()) {
-    const ward = wards.ward.get(entity)
-    const spec = tuning.enemies[wards.enemy.get(entity).kind].ward
+  const bodies = new Map<number, { at: { x: number; y: number }; radius: number }>(matches(queries.enemyBodies).map((entity) => [entity, {
+    at: lerp(queries.enemyBodies.read(entity, "previous"), queries.enemyBodies.read(entity, "position"), services.clock.alpha),
+    radius: queries.enemyBodies.read(entity, "body").radius
+  }]))
+  for (const entity of matches(queries.wards)) {
+    const ward = queries.wards.read(entity, "ward")
+    const spec = tuning.enemies[queries.wards.read(entity, "enemy").kind].ward
     const ally = ward.ally === null ? undefined : bodies.get(ward.ally.id)
     if (spec === null || ally === undefined) continue
-    const from = lerp(wards.previous.get(entity), wards.position.get(entity), services.clock.alpha)
+    const from = lerp(queries.wards.read(entity, "previous"), queries.wards.read(entity, "position"), services.clock.alpha)
     const formed = spec.link <= 0 ? 1 : Math.min(1, ward.formed / spec.link)
     const end = { x: from.x + (ally.at.x - from.x) * formed, y: from.y + (ally.at.y - from.y) * formed }
     if (formed < 1) {
@@ -121,11 +121,10 @@ export const DrawTelegraphs = Game.System("Shooter/DrawTelegraphs", {
   }
 
   // Armor: plates in a ring under an armored enemy until it breaks (its armor down while it is).
-  const armored = queries.armored.data
-  for (const entity of queries.armored.each()) {
-    if (tuning.enemies[armored.enemy.get(entity).kind].armor === null || armored.poise.get(entity).broken > 0) continue
-    const at = lerp(armored.previous.get(entity), armored.position.get(entity), services.clock.alpha)
-    const radius = armored.body.get(entity).radius + 8
+  for (const entity of matches(queries.armored)) {
+    if (tuning.enemies[queries.armored.read(entity, "enemy").kind].armor === null || queries.armored.read(entity, "poise").broken > 0) continue
+    const at = lerp(queries.armored.read(entity, "previous"), queries.armored.read(entity, "position"), services.clock.alpha)
+    const radius = queries.armored.read(entity, "body").radius + 8
     for (let plate = 0; plate < 6; plate++) {
       const start = (plate / 6) * Math.PI * 2 + 0.12
       g.strokeArc(at.x, at.y, radius, start, start + (Math.PI * 2) / 6 - 0.24, 5, view.armor, 0.85)
@@ -133,23 +132,21 @@ export const DrawTelegraphs = Game.System("Shooter/DrawTelegraphs", {
   }
 
   // Bursts about to go off where a body fell: their ring, filling as the fuse burns.
-  const bursts = queries.bursts.data
-  for (const entity of queries.bursts.each()) {
-    const burst = bursts.burst.get(entity)
+  for (const entity of matches(queries.bursts)) {
+    const burst = queries.bursts.read(entity, "burst")
     const color = burst.element === null ? view.telegraphLocked : view.elements[burst.element.id]
     drawArea(g, { kind: "circle", center: burst.at, radius: burst.radius }, 0, { color, fill: 0.14, outline: 0.9 })
   }
 
   // Elites: a ring of their element under their feet, turning; a thunder elite's discharge fills its ring where it will strike.
   // A champion's mark: a crest instead, a filled ring with points around it turning the other way, and a wider ring out.
-  const elites = queries.elites.data
-  for (const entity of queries.elites.each()) {
-    const elite = elites.elite.get(entity)
+  for (const entity of matches(queries.elites)) {
+    const elite = queries.elites.read(entity, "elite")
     const color = view.elements[elite.element]
-    const at = lerp(elites.previous.get(entity), elites.position.get(entity), services.clock.alpha)
-    const radius = elites.body.get(entity).radius + 10
+    const at = lerp(queries.elites.read(entity, "previous"), queries.elites.read(entity, "position"), services.clock.alpha)
+    const radius = queries.elites.read(entity, "body").radius + 10
     const turn = now * 2.2
-    if (elites.enemy.get(entity).champion) {
+    if (queries.elites.read(entity, "enemy").champion) {
       const mark = view.champion
       g.fillCircle(at.x, at.y, radius + 4, color, mark.fill + mark.pulse * Math.sin(now * mark.pulseHz * Math.PI * 2))
       g.strokeCircle(at.x, at.y, radius + 4, 3, color, 0.95)
@@ -170,17 +167,15 @@ export const DrawTelegraphs = Game.System("Shooter/DrawTelegraphs", {
   }
 
   // Guardian shields: a bright arc on the side they face.
-  const shields = queries.shields.data
-  for (const entity of queries.shields.each()) {
-    const shield = shields.shield.get(entity)
-    const at = lerp(shields.previous.get(entity), shields.position.get(entity), services.clock.alpha)
-    const radius = shields.body.get(entity).radius + 9
+  for (const entity of matches(queries.shields)) {
+    const shield = queries.shields.read(entity, "shield")
+    const at = lerp(queries.shields.read(entity, "previous"), queries.shields.read(entity, "position"), services.clock.alpha)
+    const radius = queries.shields.read(entity, "body").radius + 9
     const facing = Math.atan2(shield.facing.y, shield.facing.x)
     g.strokeArc(at.x, at.y, radius, facing - shield.halfAngle, facing + shield.halfAngle, 6, view.shield, 0.9)
   }
-  const hitboxes = queries.hitboxes.data
-  for (const entity of queries.hitboxes.each()) {
-    const hitbox = hitboxes.hitbox.get(entity)
+  for (const entity of matches(queries.hitboxes)) {
+    const hitbox = queries.hitboxes.read(entity, "hitbox")
     const label = hitbox.blow.source?.label
     if (label?.kind === "skill" && unmarkedHits.has(label.skill)) continue
     const color = hitbox.faction === "enemy" ? view.telegraphLocked : hitbox.blow.element === null ? view.playerArea : view.elements[hitbox.blow.element.id]
@@ -191,9 +186,8 @@ export const DrawTelegraphs = Game.System("Shooter/DrawTelegraphs", {
 
   // Lobbed skills: an arc through the air (shadow on the floor, orb above it), then the fuse ring.
   const overlay = services.host.overlay
-  const lobs = queries.lobbed.data
-  for (const entity of queries.lobbed.each()) {
-    const lobbed = lobs.lobbed.get(entity)
+  for (const entity of matches(queries.lobbed)) {
+    const lobbed = queries.lobbed.read(entity, "lobbed")
     const spec = lobbed.effect
     const elapsed = lobbed.elapsed + services.clock.alpha * engine.step.dt
     const color = spec.element === null ? view.playerArea : view.elements[spec.element]
@@ -230,9 +224,8 @@ export const DrawTelegraphs = Game.System("Shooter/DrawTelegraphs", {
     }
   }
   // Whirls: their reach, with arms spiraling in toward the center (fading as they run out).
-  const vortices = queries.vortices.data
-  for (const entity of queries.vortices.each()) {
-    const vortex = vortices.vortex.get(entity)
+  for (const entity of matches(queries.vortices)) {
+    const vortex = queries.vortices.read(entity, "vortex")
     const { center, effect } = vortex
     const color = effect.element === null ? view.playerArea : view.elements[effect.element]
     const fade = Math.min(1, vortex.remaining / 0.3)
@@ -248,10 +241,9 @@ export const DrawTelegraphs = Game.System("Shooter/DrawTelegraphs", {
     }
   }
   // Totems: their one reach (where they zap enemies, and where standing heals), fading as they run out.
-  const totems = queries.totems.data
-  for (const entity of queries.totems.each()) {
-    const totem = totems.totem.get(entity)
-    const at = totems.position.get(entity)
+  for (const entity of matches(queries.totems)) {
+    const totem = queries.totems.read(entity, "totem")
+    const at = queries.totems.read(entity, "position")
     const { effect } = totem
     const color = effect.element === null ? view.playerArea : view.elements[effect.element]
     const fade = Math.min(1, totem.remaining / 0.6)
@@ -262,24 +254,23 @@ export const DrawTelegraphs = Game.System("Shooter/DrawTelegraphs", {
     g.strokeArc(at.x, at.y, effect.radius + 6, -Math.PI / 2, -Math.PI / 2 + next * Math.PI * 2, 2, color, 0.7 * fade)
   }
   // An Earthrise's rocks about to erupt: the floor cracking out from where each will rise, amber light welling up through the cracks.
-  const rocks = queries.rocks.data
-  for (const entity of queries.rocks.each()) {
-    const rock = rocks.rock.get(entity)
+  for (const entity of matches(queries.rocks)) {
+    const rock = queries.rocks.read(entity, "rock")
     const { effect, at } = rock
     const grown = Math.max(0, Math.min(1, 1 - rock.remaining / effect.warning))
     if (grown <= 0) continue
     const spec = view.earthrise
-    const glow = 0.5 + 0.5 * Math.sin(now * 30 + entity.id)
+    const glow = 0.5 + 0.5 * Math.sin(now * 30 + entity)
     g.fillCircle(at.x, at.y, effect.size * grown, view.stone.glow, (0.1 + 0.08 * glow) * grown)
     g.strokeCircle(at.x, at.y, effect.size, 2, view.stone.glow, 0.35 * grown)
     for (let crack = 0; crack < spec.cracks; crack++) {
       // Each crack zigzags out, the same way every frame (its turns come from the rock and the crack).
-      let angle = (crack / spec.cracks) * Math.PI * 2 + entity.id
+      let angle = (crack / spec.cracks) * Math.PI * 2 + entity
       let from = at
       const steps = 3
       for (let step = 1; step <= steps; step++) {
-        angle += Math.sin(entity.id * 7.1 + crack * 3.3 + step * 5.7) * 0.5
-        const out = effect.size * grown * (step / steps) * (0.8 + 0.25 * Math.sin(crack * 2.9 + entity.id))
+        angle += Math.sin(entity * 7.1 + crack * 3.3 + step * 5.7) * 0.5
+        const out = effect.size * grown * (step / steps) * (0.8 + 0.25 * Math.sin(crack * 2.9 + entity))
         const to = { x: at.x + Math.cos(angle) * out, y: at.y + Math.sin(angle) * out }
         g.line(from.x, from.y, to.x, to.y, spec.width * (1.4 - step / steps), view.stone.glow, 0.85 * grown)
         from = to
@@ -287,31 +278,28 @@ export const DrawTelegraphs = Game.System("Shooter/DrawTelegraphs", {
     }
   }
   // Shockwaves: a crescent of the floor heaving up, bowed the way it runs.
-  const waves = queries.waves.data
-  for (const entity of queries.waves.each()) {
-    const projectile = waves.projectile.get(entity)
+  for (const entity of matches(queries.waves)) {
+    const projectile = queries.waves.read(entity, "projectile")
     if (projectile.style !== "wave") continue
-    const at = lerp(waves.previous.get(entity), waves.position.get(entity), services.clock.alpha)
-    const velocity = waves.velocity.get(entity)
+    const at = lerp(queries.waves.read(entity, "previous"), queries.waves.read(entity, "position"), services.clock.alpha)
+    const velocity = queries.waves.read(entity, "velocity")
     const heading = Math.atan2(velocity.y, velocity.x)
     const radius = projectile.radius * view.shockwave.crescent
     const color = projectile.blow.element === null ? view.shockwave.color : view.elements[projectile.blow.element.id]
     g.strokeArc(at.x - Math.cos(heading) * radius, at.y - Math.sin(heading) * radius, radius * 2, heading - 0.7, heading + 0.7, view.shockwave.width, color, view.shockwave.alpha)
   }
   // Discs: a ring spinning under each, wide while it hovers (where it hits).
-  const discs = queries.discs.data
-  for (const entity of queries.discs.each()) {
-    const disc = discs.disc.get(entity)
-    const at = lerp(discs.previous.get(entity), discs.position.get(entity), services.clock.alpha)
+  for (const entity of matches(queries.discs)) {
+    const disc = queries.discs.read(entity, "disc")
+    const at = lerp(queries.discs.read(entity, "previous"), queries.discs.read(entity, "position"), services.clock.alpha)
     const turn = now * view.disc.turnsPerSecond * Math.PI * 2
     // While hovering, out to where it hits a body of average size.
     const radius = disc.phase === "hover" ? disc.radius + 16 : disc.radius * 1.5
     g.strokeArc(at.x, at.y, radius, turn, turn + Math.PI * 1.4, disc.phase === "hover" ? 4 : 3, view.disc.ring, disc.phase === "hover" ? 0.9 : 0.6)
     if (disc.phase === "hover") g.fillCircle(at.x, at.y, radius, view.disc.ring, 0.12)
   }
-  const pendingSpawns = queries.pending.data
-  for (const entity of queries.pending.each()) {
-    const pending = pendingSpawns.pending.get(entity)
+  for (const entity of matches(queries.pending)) {
+    const pending = queries.pending.read(entity, "pending")
     const radius = tuning.enemies[pending.kind].radius + 10
     const progress = 1 - pending.remaining / pending.duration
     g.strokeCircle(pending.at.x, pending.at.y, radius, 3, view.spawnWarning, 0.8)
@@ -332,14 +320,13 @@ export const DrawMarks = Game.System("Shooter/DrawMarks", {
   services: { host: Game.System.service(RenderHost), clock: Game.System.service(RenderClock) }
 }, ({ queries, services }) => {
   const g = services.host.telegraphs
-  const { data } = queries.marked
-  for (const entity of queries.marked.each()) {
-    const { remaining } = data.marked.get(entity)
+  for (const entity of matches(queries.marked)) {
+    const { remaining } = queries.marked.read(entity, "marked")
     if (remaining <= 0) continue
-    const at = lerp(data.previous.get(entity), data.position.get(entity), services.clock.alpha)
+    const at = lerp(queries.marked.read(entity, "previous"), queries.marked.read(entity, "position"), services.clock.alpha)
     const fade = Math.min(1, remaining / view.marks.fadeSeconds)
     const pulse = 0.75 + 0.25 * Math.sin((performance.now() / 1000 / view.marks.pulse) * Math.PI * 2)
-    const radius = data.body.get(entity).radius + view.marks.gap
+    const radius = queries.marked.read(entity, "body").radius + view.marks.gap
     g.strokeCircle(at.x, at.y, radius, view.marks.width, view.marks.color, view.marks.outline * fade * pulse)
     g.strokeCircle(at.x, at.y, radius - view.marks.inner, view.marks.width - 1, view.marks.color, view.marks.outline * fade * pulse * 0.6)
   }
@@ -357,9 +344,8 @@ export const DrawBarriers = Game.System("Shooter/DrawBarriers", {
   const g = services.host.telegraphs
   const now = performance.now() / 1000
   const spec = view.barriers
-  const { data } = queries.barriers
-  for (const entity of queries.barriers.each()) {
-    const { shape, effect, remaining } = data.barrier.get(entity)
+  for (const entity of matches(queries.barriers)) {
+    const { shape, effect, remaining } = queries.barriers.read(entity, "barrier")
     const color = effect.element === null ? view.playerArea : view.elements[effect.element]
     const fade = Math.min(1, remaining / spec.fadeSeconds)
     const half = effect.thickness / 2

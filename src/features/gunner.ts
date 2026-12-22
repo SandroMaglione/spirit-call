@@ -5,6 +5,8 @@
  * running dry, and each shot bursting are `UseBasicAttack`'s and
  * `MoveProjectiles`'.
  */
+import * as Command from "@typeonce/ritmo/Command"
+import { matches } from "./matches.ts"
 import { Cast, Explosion, Game, Hitbox, Member, Overdriven, Player, Position, RunScope, Time } from "../schema.ts"
 import { castBlow } from "./skills.ts"
 
@@ -14,12 +16,12 @@ const Wielders = Game.Query({ selection: { position: Game.Query.read(Position) }
 export const CastOverdrives = Game.System("Shooter/CastOverdrives", {
   queries: { wielders: Wielders },
   events: { cast: Game.System.readEvent(Cast), explosion: Game.System.writeEvent(Explosion) },
-  commands: Game.System.commands(Game.System.spawns(Hitbox), Game.System.inserts(Overdriven))
+  commands: Command.allow(Command.spawns(Hitbox), Command.inserts(Overdriven))
 }, ({ queries, events, commands }) => {
   for (const cast of events.cast.all()) {
     const effect = cast.effect
     if (effect.kind !== "overdrive") continue
-    const wielder = queries.wielders.getHandle(cast.caster)
+    const wielder = queries.wielders.get(cast.caster)
     if (!wielder.ok) continue
     const blast = castBlow(cast, { ...effect, power: effect.blast.power, knockback: 160, hitStop: 0, heavy: false })
     commands.insert(wielder.value, [Overdriven, { remaining: effect.seconds, effect, blast, skill: cast.skill }])
@@ -38,14 +40,13 @@ export const CastOverdrives = Game.System("Shooter/CastOverdrives", {
 export const TickOverdrives = Game.System("Shooter/TickOverdrives", {
   queries: { overdriven: Game.Query({ selection: { overdriven: Game.Query.write(Overdriven), player: Game.Query.optional(Player) } }) },
   resources: { time: Game.System.readResource(Time) },
-  commands: Game.System.commands(Game.System.removes(Overdriven))
+  commands: Command.allow(Command.removes(Overdriven))
 }, ({ queries, resources, commands }) => {
   const dt = resources.time.get().dt
-  const { data } = queries.overdriven
-  for (const entity of queries.overdriven.each()) {
-    const overdriven = data.overdriven.get(entity)
+  for (const entity of matches(queries.overdriven)) {
+    const overdriven = queries.overdriven.read(entity, "overdriven")
     const remaining = overdriven.remaining - dt
-    if (remaining <= 1e-9 || !data.player.has(entity)) commands.remove(entity, Overdriven)
-    else data.overdriven.set(entity, { ...overdriven, remaining })
+    if (remaining <= 1e-9 || queries.overdriven.read(entity, "player") === undefined) commands.remove(entity, Overdriven)
+    else queries.overdriven.write(entity, "overdriven", { ...overdriven, remaining })
   }
 })

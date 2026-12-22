@@ -1,3 +1,4 @@
+import { matches } from "../src/features/matches.ts"
 import { describe, expect, it } from "vitest"
 import { distance, normalizeOr } from "@typeonce/ritmo-math/Vec2"
 
@@ -130,7 +131,7 @@ describe("dash", () => {
     // Face world north (straight at the pillar at (0.5, 0.16)) and dash standing still: a dash from standing goes the way she faces.
     const run = start({ tuning, keys: doubleTap("right", 1) })
     const FaceNorth = Game.System("Test/FaceNorth", { queries: { player: Game.Query({ selection: { facing: Game.Query.write(Facing) }, with: [Player] }) } }, ({ queries }) => {
-      for (const entity of queries.player.each()) queries.player.data.facing.set(entity, { direction: { x: 0, y: -1 }, hold: 10 })
+      for (const entity of matches(queries.player)) queries.player.write(entity, "facing", { direction: { x: 0, y: -1 }, hold: 10 })
     })
     expectOk(run.runtime.tick(Game.Schedule(FaceNorth)))
     run.step(12)

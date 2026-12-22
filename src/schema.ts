@@ -2,13 +2,16 @@
  * The closed world: every component, resource, event, and service the game
  * uses. Gameplay data is in world coordinates (see `math/iso.ts`).
  */
+import * as Condition from "@typeonce/ritmo/Condition"
+import * as EntityScope from "@typeonce/ritmo/EntityScope"
+import * as Machine from "@typeonce/ritmo/Machine"
 import { Clock, Descriptor, Schema } from "@typeonce/ritmo"
 import type * as Entity from "@typeonce/ritmo/Entity"
 import type { Box2 } from "@typeonce/ritmo-math/Box2"
 import * as Random from "@typeonce/ritmo/Random"
 import type { Vec2 } from "@typeonce/ritmo-math/Vec2"
 
-import type { Direction, KeyboardSource, KeysSnapshot, PartyTap, PartyTaps, PointerSnapshot, PointerSource, TouchSnapshot, TouchSource } from "./config/input.ts"
+import type { Direction, KeyboardSource, KeysSnapshot, PartyTap, PartyTaps, PointerSnapshot, PointerSource, TouchPadView, TouchSnapshot, TouchSource } from "./config/input.ts"
 import { step } from "./config/clock.ts"
 import type { Tuning as TuningValue } from "./config/tuning.ts"
 import type { AttackMove } from "./content/attacks.ts"
@@ -34,22 +37,29 @@ export const Root = Schema.defineRoot("Shooter")
 // ── Components ────────────────────────────────────────────────────────────
 
 /** World position of the entity's center (actors: their feet). */
-export const Position = Descriptor.Component<Vec2>()("Shooter/Position")
+export const Position = Descriptor.TransientComponent<Vec2>()("Shooter/Position")
 /** Position at the start of the current fixed step, for render interpolation. */
-export const PrevPosition = Descriptor.Component<Vec2>()("Shooter/PrevPosition")
-export const Velocity = Descriptor.Component<Vec2>()("Shooter/Velocity")
+export const PrevPosition = Descriptor.TransientComponent<Vec2>()("Shooter/PrevPosition")
+export const Velocity = Descriptor.TransientComponent<Vec2>()("Shooter/Velocity")
+/**
+ * A component that only marks an entity (`[Player, {}]`). Not `Descriptor.Tag`:
+ * a tag is saved, so it may not require the parts of an entity that are not,
+ * and the game never saves a world.
+ */
+type Marker = Readonly<Record<string, never>>
+
 /** Circle collider against walls. */
-export const Body = Descriptor.Component<{ readonly radius: number }>()("Shooter/Body", { immutable: true })
+export const Body = Descriptor.TransientComponent<{ readonly radius: number }>()("Shooter/Body", { immutable: true })
 /** Static axis-aligned wall. */
-export const Wall = Descriptor.Component<Box2>()("Shooter/Wall", { immutable: true })
+export const Wall = Descriptor.TransientComponent<Box2>()("Shooter/Wall", { immutable: true })
 /**
  * A low wall (see `content/arena.ts`), not a pillar, a prop, or the arena's
  * edge: a hop through the air carries her over it (see `Airborne`).
  */
-export const LowWall = Descriptor.Tag("Shooter/LowWall")
+export const LowWall = Descriptor.TransientComponent<Marker>()("Shooter/LowWall")
 
 /** The character on the field: the one with a body, that the controls move (see `features/team.ts`). */
-export const Player = Descriptor.Tag("Shooter/Player")
+export const Player = Descriptor.TransientComponent<Marker>()("Shooter/Player")
 
 /**
  * A member of the player's team (see `features/team.ts`): her `slot` in the
@@ -59,9 +69,9 @@ export const Player = Descriptor.Tag("Shooter/Player")
  * on the bench.
  */
 /** A team member: her slot, who she is, the aspect on her, and her level (see `levelGap`). */
-export const Member = Descriptor.Component<{ readonly slot: number; readonly character: CharacterId; readonly aspect: AspectId | null; readonly level: number }>()("Shooter/Member", { immutable: true })
+export const Member = Descriptor.TransientComponent<{ readonly slot: number; readonly character: CharacterId; readonly aspect: AspectId | null; readonly level: number }>()("Shooter/Member", { immutable: true })
 /** Unit direction the entity aims at: where its attacks and skills go (the cursor, or the touch aim). */
-export const Aim = Descriptor.Component<Vec2>()("Shooter/Aim")
+export const Aim = Descriptor.TransientComponent<Vec2>()("Shooter/Aim")
 
 /**
  * Which way the body faces (unit `direction`), apart from the aim, as in
@@ -72,7 +82,7 @@ export interface FacingValue {
   readonly direction: Vec2
   readonly hold: number
 }
-export const Facing = Descriptor.Component<FacingValue>()("Shooter/Facing")
+export const Facing = Descriptor.TransientComponent<FacingValue>()("Shooter/Facing")
 
 export interface DashValue {
   /** Time left in the current dash; 0 when not dashing. */
@@ -91,7 +101,7 @@ export interface DashValue {
   /** Whether the last dash was already a perfect dodge (it rewards once). */
   readonly perfect: boolean
 }
-export const Dash = Descriptor.Component<DashValue>()("Shooter/Dash")
+export const Dash = Descriptor.TransientComponent<DashValue>()("Shooter/Dash")
 
 /** A skill slot: the skill in it and the time until it can be used again. */
 export interface SkillSlotValue {
@@ -100,13 +110,13 @@ export interface SkillSlotValue {
 }
 /** The character's skill slots (see `resolveBuild`). */
 export type SkillsValue = { readonly [Slot in SkillSlot]: SkillSlotValue }
-export const Skills = Descriptor.Component<SkillsValue>()("Shooter/Skills")
+export const Skills = Descriptor.TransientComponent<SkillsValue>()("Shooter/Skills")
 
 /** Energy for skills that cost it (ultimates), filled by landed attacks and specials. */
-export const Energy = Descriptor.Component<{ readonly current: number }>()("Shooter/Energy")
+export const Energy = Descriptor.TransientComponent<{ readonly current: number }>()("Shooter/Energy")
 
 /** Landed targets and energy already awarded by each attack or special. */
-export const EnergyLedger = Descriptor.Resource<Readonly<Record<string, { readonly targets: ReadonlyArray<Entity.Handle<typeof Root, typeof Health>>; readonly gained: number; readonly expires: number }>>>()("Shooter/EnergyLedger")
+export const EnergyLedger = Descriptor.TransientResource<Readonly<Record<string, { readonly targets: ReadonlyArray<Entity.Handle<typeof Root, typeof Health>>; readonly gained: number; readonly expires: number }>>>()("Shooter/EnergyLedger")
 
 export interface EnergyAction {
   readonly key: string
@@ -132,7 +142,7 @@ export interface LobbedValue {
   /** The skill it is from, if any, named on its explosion. */
   readonly skill?: SkillId | null
 }
-export const Lobbed = Descriptor.Component<LobbedValue>()("Shooter/Lobbed")
+export const Lobbed = Descriptor.TransientComponent<LobbedValue>()("Shooter/Lobbed")
 
 /**
  * A whirl set down by a skill (see `VortexEffect`): it strikes and pulls the
@@ -148,7 +158,7 @@ export interface VortexValue {
   /** Time until its next strike. */
   readonly nextTick: number
 }
-export const Vortex = Descriptor.Component<VortexValue>()("Shooter/Vortex")
+export const Vortex = Descriptor.TransientComponent<VortexValue>()("Shooter/Vortex")
 
 /**
  * A barrier standing (see `BarrierEffect`): a wall from `from` to `to`, or a
@@ -165,7 +175,7 @@ export interface BarrierValue {
   readonly remaining: number
   readonly nextTick: number
 }
-export const Barrier = Descriptor.Component<BarrierValue>()("Shooter/Barrier")
+export const Barrier = Descriptor.TransientComponent<BarrierValue>()("Shooter/Barrier")
 
 /**
  * A totem planted by a skill (see `TotemEffect`), standing at its
@@ -182,7 +192,7 @@ export interface TotemValue {
   /** Bodies of the other side within its reach last step (one stepping in is zapped and thrown out, see `TotemEffect.repel`). */
   readonly inside: ReadonlyArray<number>
 }
-export const Totem = Descriptor.Component<TotemValue>()("Shooter/Totem")
+export const Totem = Descriptor.TransientComponent<TotemValue>()("Shooter/Totem")
 
 /**
  * A companion called up by a skill (see `CompanionsEffect`), walking after
@@ -203,7 +213,7 @@ export interface CompanionValue {
   /** Where it faces (where it walks, or where it last threw). */
   readonly facing: Vec2
 }
-export const Companion = Descriptor.Component<CompanionValue>()("Shooter/Companion")
+export const Companion = Descriptor.TransientComponent<CompanionValue>()("Shooter/Companion")
 
 /**
  * A dome cast by a skill (see `DomeEffect`), over whoever is on the field
@@ -219,7 +229,7 @@ export interface DomeValue {
   readonly remaining: number
   readonly inside: ReadonlyArray<number>
 }
-export const Dome = Descriptor.Component<DomeValue>()("Shooter/Dome")
+export const Dome = Descriptor.TransientComponent<DomeValue>()("Shooter/Dome")
 
 /**
  * A ring of fire cast by a skill (see `EmberRingEffect`), at its `Position`:
@@ -237,7 +247,7 @@ export interface EmberRingValue {
   readonly remaining: number
   readonly struck: ReadonlyArray<number>
 }
-export const EmberRing = Descriptor.Component<EmberRingValue>()("Shooter/EmberRing")
+export const EmberRing = Descriptor.TransientComponent<EmberRingValue>()("Shooter/EmberRing")
 
 /**
  * A pyre cast by a skill (see `PyreEffect`), standing at its `Position`
@@ -251,7 +261,7 @@ export interface PyreValue {
   readonly remaining: number
   readonly next: number
 }
-export const Pyre = Descriptor.Component<PyreValue>()("Shooter/Pyre")
+export const Pyre = Descriptor.TransientComponent<PyreValue>()("Shooter/Pyre")
 
 /**
  * An enemy turned by a skill (see `TurnEffect`), fighting for `faction` for
@@ -268,7 +278,7 @@ export interface TurnedValue {
   /** The skill that turned it (the snap is seen as that skill's). */
   readonly skill: SkillId | null
 }
-export const Turned = Descriptor.Component<TurnedValue>()("Shooter/Turned")
+export const Turned = Descriptor.TransientComponent<TurnedValue>()("Shooter/Turned")
 
 /**
  * A hammer throwing splinters (see `SplintersEffect`), on the member who
@@ -276,7 +286,7 @@ export const Turned = Descriptor.Component<TurnedValue>()("Shooter/Turned")
  * throws the effect's `count` of them, each bursting with `blow`; `skill`
  * names it on what it strikes.
  */
-export const Splintering = Descriptor.Component<{
+export const Splintering = Descriptor.TransientComponent<{
   readonly remaining: number
   readonly effect: SplintersEffect
   readonly blow: Blow
@@ -288,7 +298,7 @@ export const Splintering = Descriptor.Component<{
  * overcharged, for `remaining` more seconds: each dash she starts strikes
  * with `blow`; `skill` names it on what it strikes.
  */
-export const Overcharged = Descriptor.Component<{
+export const Overcharged = Descriptor.TransientComponent<{
   readonly remaining: number
   readonly effect: OverchargeEffect
   readonly blow: Blow
@@ -300,7 +310,7 @@ export const Overcharged = Descriptor.Component<{
  * overdriven, for `remaining` more seconds: her shots burst with `blast`
  * where they stop; `skill` names it on what it strikes.
  */
-export const Overdriven = Descriptor.Component<{
+export const Overdriven = Descriptor.TransientComponent<{
   readonly remaining: number
   readonly effect: OverdriveEffect
   readonly blast: Blow
@@ -312,7 +322,7 @@ export const Overdriven = Descriptor.Component<{
  * rooted for `remaining` more seconds, then the team holds its plates, from
  * her `atk`. She cannot dash meanwhile; lost if she leaves the field first.
  */
-export const Raising = Descriptor.Component<{ readonly remaining: number; readonly effect: GuardEffect; readonly atk: number; readonly charges: boolean }>()("Shooter/Raising")
+export const Raising = Descriptor.TransientComponent<{ readonly remaining: number; readonly effect: GuardEffect; readonly atk: number; readonly charges: boolean }>()("Shooter/Raising")
 
 /**
  * In the air, from a skill that takes her off the ground (see
@@ -323,7 +333,7 @@ export const Raising = Descriptor.Component<{ readonly remaining: number; readon
  * `landing` goes off where she is (if she is still on the field: falling
  * loses it).
  */
-export const Airborne = Descriptor.Component<{
+export const Airborne = Descriptor.TransientComponent<{
   readonly remaining: number
   readonly seconds: number
   readonly kind: "plunge" | "leap" | "soar"
@@ -348,7 +358,7 @@ export const Airborne = Descriptor.Component<{
  * not cracking yet), then the rock erupts where the crack is (`at`), its
  * blow `blow`.
  */
-export const Rock = Descriptor.Component<{
+export const Rock = Descriptor.TransientComponent<{
   readonly at: Vec2
   readonly target: Entity.Handle<typeof Root, typeof Position> | null
   readonly remaining: number
@@ -362,7 +372,7 @@ export const Rock = Descriptor.Component<{
  * like `StateBurst`, so a hit-stop holds it rather than losing it): around
  * `at`, from `atk`; `attacker` (when known) has its break bar filled.
  */
-export const PlateShatter = Descriptor.Component<{
+export const PlateShatter = Descriptor.TransientComponent<{
   readonly at: Vec2
   readonly attacker: DamageSource["attacker"] | null
   readonly effect: GuardEffect
@@ -371,7 +381,7 @@ export const PlateShatter = Descriptor.Component<{
 }>()("Shooter/PlateShatter", { immutable: true })
 
 /** Damage is ignored while `remaining > 0`. */
-export const Invulnerable = Descriptor.Component<{ readonly remaining: number }>()("Shooter/Invulnerable")
+export const Invulnerable = Descriptor.TransientComponent<{ readonly remaining: number }>()("Shooter/Invulnerable")
 
 // ── Combat ────────────────────────────────────────────────────────────────
 
@@ -463,10 +473,10 @@ export interface ActiveState {
 }
 
 /** The state a body is in, if any: one at a time (another element bursts it, see `features/elements.ts`). */
-export const ElementState = Descriptor.Component<{ readonly current: ActiveState | null }>()("Shooter/ElementState")
+export const ElementState = Descriptor.TransientComponent<{ readonly current: ActiveState | null }>()("Shooter/ElementState")
 
 /** How the body takes each element (an enemy's kind's; none for the player), fixed when it spawns. */
-export const ElementAffinities = Descriptor.Component<Affinities>()("Shooter/ElementAffinities", { immutable: true })
+export const ElementAffinities = Descriptor.TransientComponent<Affinities>()("Shooter/ElementAffinities", { immutable: true })
 
 /**
  * An element left on the ground (a fire pool, a puddle), a circle of
@@ -487,7 +497,7 @@ export interface GroundValue {
   /** An arena pool put out by a newer pool of another element: seconds until it is back (0: in play). */
   readonly out: number
 }
-export const Ground = Descriptor.Component<GroundValue>()("Shooter/Ground")
+export const Ground = Descriptor.TransientComponent<GroundValue>()("Shooter/Ground")
 
 
 /**
@@ -502,7 +512,7 @@ export interface PoiseValue {
   readonly broken: number
   readonly quiet: number
 }
-export const Poise = Descriptor.Component<PoiseValue>()("Shooter/Poise")
+export const Poise = Descriptor.TransientComponent<PoiseValue>()("Shooter/Poise")
 
 /**
  * Marked for `remaining` seconds by a skill (the Tidal Wave's, see
@@ -510,38 +520,38 @@ export const Poise = Descriptor.Component<PoiseValue>()("Shooter/Poise")
  * percent of her health, at most once every `every` seconds across the
  * team (`Mending`). Every enemy has one (`remaining` 0: unmarked).
  */
-export const Marked = Descriptor.Component<{ readonly remaining: number; readonly heal: number; readonly every: number }>()("Shooter/Marked")
+export const Marked = Descriptor.TransientComponent<{ readonly remaining: number; readonly heal: number; readonly every: number }>()("Shooter/Marked")
 
 /** When (run seconds) a blow on a marked enemy may heal again: once every so often across the team, however many are marked (see `Marked`). */
-export const Mending = Descriptor.Resource<{ readonly ready: number }>()("Shooter/Mending")
+export const Mending = Descriptor.TransientResource<{ readonly ready: number }>()("Shooter/Mending")
 
 /** Stunned for `remaining` seconds: an enemy neither moves nor goes on with its attack. */
-export const Stunned = Descriptor.Component<{ readonly remaining: number }>()("Shooter/Stunned")
+export const Stunned = Descriptor.TransientComponent<{ readonly remaining: number }>()("Shooter/Stunned")
 
 /** Disarmed for `remaining` seconds (water's Splash): an enemy still moves, but its windup is cut off and it starts no attack. */
-export const Disarmed = Descriptor.Component<{ readonly remaining: number }>()("Shooter/Disarmed")
+export const Disarmed = Descriptor.TransientComponent<{ readonly remaining: number }>()("Shooter/Disarmed")
 
 /** The passives of what an entity has equipped (see `content/passives.ts`). */
-export const Passives = Descriptor.Component<ReadonlyArray<Passive>>()("Shooter/Passives", { immutable: true })
+export const Passives = Descriptor.TransientComponent<ReadonlyArray<Passive>>()("Shooter/Passives", { immutable: true })
 
 /**
  * The stats combat reads (see `content/characters.ts`): ATK scales damage
  * dealt, DEF reduces damage taken, `speed` is the running speed. A team
  * member's are her build's final stats; an enemy's come from its kind.
  */
-export const CombatStats = Descriptor.Component<CharacterStats>()("Shooter/CombatStats")
+export const CombatStats = Descriptor.TransientComponent<CharacterStats>()("Shooter/CombatStats")
 
 /** Hit points. Reaching 0 kills the entity. */
-export const Health = Descriptor.Component<{ readonly current: number; readonly max: number }>()("Shooter/Health")
+export const Health = Descriptor.TransientComponent<{ readonly current: number; readonly max: number }>()("Shooter/Health")
 
 /** The circle attacks of the other faction test against. */
-export const Hurtbox = Descriptor.Component<{ readonly radius: number; readonly faction: Faction }>()("Shooter/Hurtbox")
+export const Hurtbox = Descriptor.TransientComponent<{ readonly radius: number; readonly faction: Faction }>()("Shooter/Hurtbox")
 
 /** Knockback velocity, added to movement and decaying over time. */
-export const Knockback = Descriptor.Component<Vec2>()("Shooter/Knockback")
+export const Knockback = Descriptor.TransientComponent<Vec2>()("Shooter/Knockback")
 
 /** Time left on the white flash shown after being hit. */
-export const HitFlash = Descriptor.Component<{ readonly remaining: number }>()("Shooter/HitFlash")
+export const HitFlash = Descriptor.TransientComponent<{ readonly remaining: number }>()("Shooter/HitFlash")
 
 /** Which basic attack: a class, with an aspect of it (`null`: its plain one; see `attackOf`). */
 export interface AttackRef {
@@ -578,7 +588,7 @@ export interface BasicAttackValue {
   /** The move (its `MoveContext.serial`) that last took time off her dash (once a move, see `BasicAttackSpec.dashFeed`); -1: none. */
   readonly fed: number
 }
-export const BasicAttack = Descriptor.Component<BasicAttackValue>()("Shooter/BasicAttack")
+export const BasicAttack = Descriptor.TransientComponent<BasicAttackValue>()("Shooter/BasicAttack")
 
 export type ProjectileStyle = "bolt" | "disc" | "wave"
 
@@ -601,7 +611,7 @@ export interface ProjectileValue {
   /** Where it stops (on what it hits, a wall, or the end of its range), a blast of `radius` with `blow` (see `OverdriveEffect`). */
   readonly blast?: { readonly radius: number; readonly blow: Blow; readonly skill: SkillId | null } | undefined
 }
-export const Projectile = Descriptor.Component<ProjectileValue>()("Shooter/Projectile")
+export const Projectile = Descriptor.TransientComponent<ProjectileValue>()("Shooter/Projectile")
 
 /**
  * A thrown disc (see `features/discs.ts` and `DiscMove`): flying `out` along
@@ -630,7 +640,7 @@ export interface DiscValue {
   /** Turns left toward the next soaked enemy after hitting a soaked one (see `DiscMove.bounces`). */
   readonly bounces: number
 }
-export const Disc = Descriptor.Component<DiscValue>()("Shooter/Disc")
+export const Disc = Descriptor.TransientComponent<DiscValue>()("Shooter/Disc")
 
 export type { EnemyKind }
 /**
@@ -639,7 +649,7 @@ export type { EnemyKind }
  * waits between attacks (low levels and champions, see `restOf`);
  * `windup`: how much longer its windups last (low levels, see `windupOf`).
  */
-export const Enemy = Descriptor.Component<{ readonly kind: EnemyKind; readonly champion: boolean; readonly rest?: number; readonly windup?: number }>()("Shooter/Enemy", { immutable: true })
+export const Enemy = Descriptor.TransientComponent<{ readonly kind: EnemyKind; readonly champion: boolean; readonly rest?: number; readonly windup?: number }>()("Shooter/Enemy", { immutable: true })
 
 /** Where an enemy is in its telegraphed attack cycle. */
 export const AttackPhase = Descriptor.EntityState("Shooter/AttackPhase", { ready: {}, windup: {}, active: {}, recovery: {} }, {
@@ -664,7 +674,7 @@ export interface AttackerValue {
   /** Entity ids a contact attack (charge) already hit during this activation. */
   readonly hit: ReadonlyArray<Entity.Handle<typeof Root, typeof Health>>
 }
-export const Attacker = Descriptor.Component<AttackerValue>()("Shooter/Attacker")
+export const Attacker = Descriptor.TransientComponent<AttackerValue>()("Shooter/Attacker")
 
 /**
  * A champion with its own moveset (see content/champions.ts): the phase its
@@ -672,7 +682,7 @@ export const Attacker = Descriptor.Component<AttackerValue>()("Shooter/Attacker"
  * (one behind `phase` until it makes it), and how hard it is pressed: the
  * blows it took lately (see `PressChampions`).
  */
-export const Rampage = Descriptor.Component<{ readonly phase: number; readonly opened: number; readonly pressure: number }>()("Shooter/Rampage")
+export const Rampage = Descriptor.TransientComponent<{ readonly phase: number; readonly opened: number; readonly pressure: number }>()("Shooter/Rampage")
 
 /**
  * A warder's tether (see `WardSpec`): the ally it wards and how long the
@@ -684,7 +694,7 @@ export interface WardValue {
   readonly formed: number
   readonly wait: number
 }
-export const Ward = Descriptor.Component<WardValue>()("Shooter/Ward")
+export const Ward = Descriptor.TransientComponent<WardValue>()("Shooter/Ward")
 
 /**
  * A burst about to go off where a body fell (see `BurstSpec`): its ring shows
@@ -700,13 +710,13 @@ export interface BurstValue {
   readonly knockback: number
   readonly element: ElementHit | null
 }
-export const Burst = Descriptor.Component<BurstValue>()("Shooter/Burst")
+export const Burst = Descriptor.TransientComponent<BurstValue>()("Shooter/Burst")
 
 /** A body that takes blows (their numbers show, its break bar fills) but loses no health: the Training Ground's dummies. */
-export const Immortal = Descriptor.Component<{}>()("Shooter/Immortal", { immutable: true })
+export const Immortal = Descriptor.TransientComponent<{}>()("Shooter/Immortal", { immutable: true })
 
 /** A frontal shield: blocks projectiles hitting within `halfAngle` (radians) of `facing`. */
-export const Shield = Descriptor.Component<{ readonly facing: Vec2; readonly halfAngle: number; readonly turnRate: number }>()("Shooter/Shield")
+export const Shield = Descriptor.TransientComponent<{ readonly facing: Vec2; readonly halfAngle: number; readonly turnRate: number }>()("Shooter/Shield")
 
 /** Movement state for enemy behaviors: the side it strafes to and until when, and the time in its current `EnemyMode`. */
 export interface BrainValue {
@@ -724,7 +734,7 @@ export interface BrainValue {
    */
   readonly unstick: { readonly direction: Vec2; readonly remaining: number } | null
 }
-export const Brain = Descriptor.Component<BrainValue>()("Shooter/Brain")
+export const Brain = Descriptor.TransientComponent<BrainValue>()("Shooter/Brain")
 
 /**
  * What a skirmishing enemy is doing (see the `skirmish` behavior): circling,
@@ -757,13 +767,13 @@ export interface HitboxValue {
   /** Seconds before it strikes at all (a hammer coming down; 0 once down); its `remaining` runs after. */
   readonly delay?: number
 }
-export const Hitbox = Descriptor.Component<HitboxValue>()("Shooter/Hitbox")
+export const Hitbox = Descriptor.TransientComponent<HitboxValue>()("Shooter/Hitbox")
 
 /** Comes back at `at` after `delay` seconds when killed (training dummies). */
-export const Respawns = Descriptor.Component<{ readonly at: Vec2; readonly delay: number }>()("Shooter/Respawns", { immutable: true })
+export const Respawns = Descriptor.TransientComponent<{ readonly at: Vec2; readonly delay: number }>()("Shooter/Respawns", { immutable: true })
 
 /** An enemy about to appear: its spawn warning is visible until `remaining` runs out. */
-export const PendingSpawn = Descriptor.Component<{
+export const PendingSpawn = Descriptor.TransientComponent<{
   readonly kind: EnemyKind
   readonly at: Vec2
   readonly remaining: number
@@ -779,7 +789,7 @@ export const PendingSpawn = Descriptor.Component<{
 }>()("Shooter/PendingSpawn")
 
 /** An enemy holding one of Enemy Practice's spots (see `PracticeField`): when it falls, the spot fills again. */
-export const PracticeUnit = Descriptor.Component<{ readonly slot: number }>()("Shooter/PracticeUnit", { immutable: true })
+export const PracticeUnit = Descriptor.TransientComponent<{ readonly slot: number }>()("Shooter/PracticeUnit", { immutable: true })
 
 /**
  * An elite enemy (see `Tuning.elites`): its `element`, the time until it
@@ -793,7 +803,7 @@ export interface EliteValue {
   readonly discharge: number
   readonly charging: { readonly at: Vec2; readonly remaining: number } | null
 }
-export const Elite = Descriptor.Component<EliteValue>()("Shooter/Elite")
+export const Elite = Descriptor.TransientComponent<EliteValue>()("Shooter/Elite")
 
 /** Where a wall stands: the `back` and `front` edges, a `sorted` pillar, or a low `inner` wall (see `content/arena.ts`). */
 export type WallPlacement = "back" | "front" | "sorted" | "inner"
@@ -811,7 +821,7 @@ export type RenderableValue =
   | { readonly kind: "hazard"; readonly element: "fire" | "water"; readonly half: Vec2; readonly arena: ArenaId }
 
 /** What the entity looks like; presence means "has a render node". */
-export const Renderable = Descriptor.Component<RenderableValue>()("Shooter/Renderable", { immutable: true })
+export const Renderable = Descriptor.TransientComponent<RenderableValue>()("Shooter/Renderable", { immutable: true })
 
 // ── Events ────────────────────────────────────────────────────────────────
 
@@ -894,7 +904,7 @@ export const Reaction = Descriptor.Event<{ readonly at: Vec2; readonly kind: Rea
  * id (gone, if the blow killed it), `side` the struck body's side (the burst
  * reaches its side only), `by` who set it off, and `direction` the blow's.
  */
-export const StateBurst = Descriptor.Component<{
+export const StateBurst = Descriptor.TransientComponent<{
   readonly at: Vec2
   readonly state: ActiveState
   readonly target: number
@@ -909,7 +919,7 @@ export const StateBurst = Descriptor.Component<{
  * side `side`), `damage` before DEF, as thunder from `atk` (whoever charged
  * it), dealt by `by`.
  */
-export const Arc = Descriptor.Component<{
+export const Arc = Descriptor.TransientComponent<{
   readonly from: number
   readonly at: Vec2
   readonly side: Faction
@@ -933,14 +943,14 @@ export const Dodged = Descriptor.Event<{ readonly target: Entity.Handle<typeof R
 export const PerfectDodged = Descriptor.Event<{ readonly at: Vec2; readonly chain: number }>()("Shooter/PerfectDodged")
 
 /** Perfect dodges one after another (see `Tuning.perfectDodge.chain`): how many so far, and the seconds left for the next to join them. */
-export const DodgeChain = Descriptor.Resource<{ readonly count: number; readonly remaining: number }>()("Shooter/DodgeChain")
+export const DodgeChain = Descriptor.TransientResource<{ readonly count: number; readonly remaining: number }>()("Shooter/DodgeChain")
 
 /**
  * Slow motion: the enemies run at `scale` for `remaining` more seconds, the
  * team at its own pace (see `enemyPace`). `dodge`: a perfect dodge's (its
  * glow shows on screen), not a fall's beat.
  */
-export const SlowMotion = Descriptor.Resource<{ readonly remaining: number; readonly scale: number; readonly dodge: boolean }>()("Shooter/SlowMotion")
+export const SlowMotion = Descriptor.TransientResource<{ readonly remaining: number; readonly scale: number; readonly dodge: boolean }>()("Shooter/SlowMotion")
 
 /** An enemy broke (see `Poise`), for effects. */
 export const Broke = Descriptor.Event<{ readonly at: Vec2; readonly enemy: EnemyKind }>()("Shooter/Broke")
@@ -1025,7 +1035,7 @@ export const Cast = Descriptor.Event<CastValue>()("Shooter/Cast")
  * stood. `character` is whose it is (for drawing); no moment when `cast`
  * is `null`.
  */
-export const UltimateMoment = Descriptor.Resource<{ readonly remaining: number; readonly seconds: number; readonly cast: CastValue | null; readonly character: CharacterId | null }>()("Shooter/UltimateMoment")
+export const UltimateMoment = Descriptor.TransientResource<{ readonly remaining: number; readonly seconds: number; readonly cast: CastValue | null; readonly character: CharacterId | null }>()("Shooter/UltimateMoment")
 export const noUltimateMoment = { remaining: 0, seconds: 0, cast: null, character: null } as const
 
 /** An ultimate's moment began (see `UltimateMoment`): who calls it, where, and which. */
@@ -1037,7 +1047,7 @@ export const UltimateCalled = Descriptor.Event<{ readonly at: Vec2; readonly cha
  * fell goes down, the enemies slowed to a crawl meanwhile (see
  * `SwitchCharacter`).
  */
-export const Arrival = Descriptor.Resource<{ readonly remaining: number }>()("Shooter/Arrival")
+export const Arrival = Descriptor.TransientResource<{ readonly remaining: number }>()("Shooter/Arrival")
 
 /** A projectile stopped against a wall or a shield, or ran out of range. */
 /**
@@ -1057,7 +1067,7 @@ export const Impact = Descriptor.Event<{ readonly at: Vec2; readonly faction: Fa
 
 // ── Resources ─────────────────────────────────────────────────────────────
 
-export const Tuning = Descriptor.Resource<TuningValue>()("Shooter/Tuning")
+export const Tuning = Descriptor.TransientResource<TuningValue>()("Shooter/Tuning")
 
 /**
  * A character as she enters the arena: at her level, with the aspect of her
@@ -1075,10 +1085,10 @@ export interface BuildValue {
   readonly relics?: { readonly [Slot in RelicSlot]?: EquippedRelic }
 }
 /** Who enters the arena: one to three characters (see `teamSize`), in team order; the first starts on the field. */
-export const Team = Descriptor.Resource<ReadonlyArray<BuildValue>>()("Shooter/Team")
+export const Team = Descriptor.TransientResource<ReadonlyArray<BuildValue>>()("Shooter/Team")
 
 /** Time until the team can switch again (see `Tuning.team.switchCooldown`). */
-export const TeamSwitch = Descriptor.Resource<{ readonly cooldown: number }>()("Shooter/TeamSwitch")
+export const TeamSwitch = Descriptor.TransientResource<{ readonly cooldown: number }>()("Shooter/TeamSwitch")
 
 /**
  * The team's stone plates (see `GuardEffect`): how many it holds, worn by
@@ -1091,7 +1101,7 @@ export interface GuardValue {
   readonly atk: number
   readonly charges: boolean
 }
-export const Guard = Descriptor.Resource<GuardValue>()("Shooter/Guard")
+export const Guard = Descriptor.TransientResource<GuardValue>()("Shooter/Guard")
 
 /**
  * A mantle of wind on the team (see `MantleEffect`): for `remaining` more
@@ -1106,7 +1116,7 @@ export interface MantleValue {
   readonly blow: Blow | null
   readonly nextTick: number
 }
-export const Mantle = Descriptor.Resource<MantleValue>()("Shooter/Mantle")
+export const Mantle = Descriptor.TransientResource<MantleValue>()("Shooter/Mantle")
 export const noMantle: MantleValue = { remaining: 0, effect: null, at: { x: 0, y: 0 }, blow: null, nextTick: 0 }
 
 /**
@@ -1114,24 +1124,24 @@ export const noMantle: MantleValue = { remaining: 0, effect: null, at: { x: 0, y
  * seconds of `seconds` (rising over the first `rise`), harmless meanwhile;
  * as it falls, `blow` lands on it.
  */
-export const Lifted = Descriptor.Component<{ readonly remaining: number; readonly seconds: number; readonly rise: number; readonly blow: Blow }>()("Shooter/Lifted")
+export const Lifted = Descriptor.TransientComponent<{ readonly remaining: number; readonly seconds: number; readonly rise: number; readonly blow: Blow }>()("Shooter/Lifted")
 
 /** The challenge being played (see `content/challenges.ts`). */
-export const Challenge = Descriptor.Resource<ChallengeId>()("Shooter/Challenge")
+export const Challenge = Descriptor.TransientResource<ChallengeId>()("Shooter/Challenge")
 
 /**
  * The level of every enemy in the run: fixed by the quest or tier being
  * played, never scaled to the player. An enemy of level n has the stats a
  * character of level n would (see `enemyStats`).
  */
-export const EnemyLevel = Descriptor.Resource<number>()("Shooter/EnemyLevel")
+export const EnemyLevel = Descriptor.TransientResource<number>()("Shooter/EnemyLevel")
 
 /** A rank's twist on the run's waves (see `RankTwist` in content/ranks.ts). */
 export type TwistValue = RankTwist
 
 export { noTwist }
 
-export const Twist = Descriptor.Resource<TwistValue>()("Shooter/Twist")
+export const Twist = Descriptor.TransientResource<TwistValue>()("Shooter/Twist")
 
 /**
  * Triggered passive effects waiting to be carried out (see
@@ -1150,10 +1160,10 @@ export const TriggeredEffects = Descriptor.Event<TriggeredEffectsValue>()("Shoot
  * go off again, by holder entity and the passive's place among her passives
  * (`"<entity>/<index>"`), in run seconds.
  */
-export const PassiveCooldowns = Descriptor.Resource<{ readonly [key: string]: number }>()("Shooter/PassiveCooldowns")
+export const PassiveCooldowns = Descriptor.TransientResource<{ readonly [key: string]: number }>()("Shooter/PassiveCooldowns")
 
 /** The team slots (`Member.slot`) whose second wind (the Survival passive) went off this run: once a run each. */
-export const SecondWinds = Descriptor.Resource<ReadonlyArray<number>>()("Shooter/SecondWinds")
+export const SecondWinds = Descriptor.TransientResource<ReadonlyArray<number>>()("Shooter/SecondWinds")
 
 /**
  * Simulated time: fixed steps since the game started, at `step`'s rate
@@ -1209,13 +1219,13 @@ export interface ControlsValue {
   /** Time left in which released movement keeps going in `lastMove`. */
   readonly grace: number
 }
-export const Controls = Descriptor.Resource<ControlsValue>()("Shooter/Controls")
+export const Controls = Descriptor.TransientResource<ControlsValue>()("Shooter/Controls")
 
 export interface ViewportValue {
   readonly width: number
   readonly height: number
 }
-export const Viewport = Descriptor.Resource<ViewportValue>()("Shooter/Viewport")
+export const Viewport = Descriptor.TransientResource<ViewportValue>()("Shooter/Viewport")
 
 /** World point at the center of the screen, now and at the start of the step. */
 export interface CameraValue {
@@ -1224,7 +1234,7 @@ export interface CameraValue {
   readonly prevX: number
   readonly prevY: number
 }
-export const Camera = Descriptor.Resource<CameraValue>()("Shooter/Camera")
+export const Camera = Descriptor.TransientResource<CameraValue>()("Shooter/Camera")
 
 export interface WavesValue {
   /** Current wave, from 1; 0 before the first. */
@@ -1242,7 +1252,7 @@ export interface WavesValue {
   /** How many enemies of earlier waves (champions aside) still stood when this one started coming in. */
   readonly carried: number
 }
-export const Waves = Descriptor.Resource<WavesValue>()("Shooter/Waves")
+export const Waves = Descriptor.TransientResource<WavesValue>()("Shooter/Waves")
 
 /**
  * Enemy Practice's picks (see the `practice` objective): the enemy kinds its
@@ -1259,7 +1269,7 @@ export interface PracticeValue {
   /** Some of the enemies carry shields. */
   readonly shields?: boolean
 }
-export const Practice = Descriptor.Resource<PracticeValue>()("Shooter/Practice")
+export const Practice = Descriptor.TransientResource<PracticeValue>()("Shooter/Practice")
 
 /**
  * Enemy Practice's field: a spot per enemy kept on it, each the kind it
@@ -1272,22 +1282,22 @@ export interface PracticeFieldValue {
   readonly spots: ReadonlyArray<{ readonly kind: EnemyKind; readonly wait: number | null; readonly champion?: boolean }>
   readonly turn: number
 }
-export const PracticeField = Descriptor.Resource<PracticeFieldValue>()("Shooter/PracticeField")
+export const PracticeField = Descriptor.TransientResource<PracticeFieldValue>()("Shooter/PracticeField")
 
 /** Time left in the current hit-stop. */
-export const HitStop = Descriptor.Resource<{ readonly remaining: number }>()("Shooter/HitStop")
+export const HitStop = Descriptor.TransientResource<{ readonly remaining: number }>()("Shooter/HitStop")
 
 /**
  * Whether the run is paused (the in-game menu is open): the world stands
  * still, and what is pressed meanwhile is dropped (see `whilePlaying`).
  */
-export const Paused = Descriptor.Resource<{ readonly paused: boolean }>()("Shooter/Paused")
+export const Paused = Descriptor.TransientResource<{ readonly paused: boolean }>()("Shooter/Paused")
 
 /** The player's own choices about the controls (the device's settings): whether a tap's attack is aimed for them on touch. */
 export interface ControlOptionsValue {
   readonly aimAssist: boolean
 }
-export const ControlOptions = Descriptor.Resource<ControlOptionsValue>()("Shooter/ControlOptions")
+export const ControlOptions = Descriptor.TransientResource<ControlOptionsValue>()("Shooter/ControlOptions")
 
 /**
  * The tutorial's progress (see the `tutorial` objective): the step asked
@@ -1302,7 +1312,7 @@ export interface TutorialValue {
   /** Seconds to show success after slow motion finishes, before opening results. */
   readonly celebrate: number
 }
-export const Tutorial = Descriptor.Resource<TutorialValue>()("Shooter/Tutorial")
+export const Tutorial = Descriptor.TransientResource<TutorialValue>()("Shooter/Tutorial")
 export const tutorialStart: TutorialValue = { step: 0, count: 0, ready: -1, celebrate: 0 }
 
 /** Deterministic random state (mulberry32), so runs replay exactly: start it with `Random.seed`, draw with `Random.draw(resources.rng)`. */
@@ -1313,7 +1323,7 @@ export interface RunValue {
   readonly time: number
   readonly endedAt: number | null
 }
-export const Run = Descriptor.Resource<RunValue>()("Shooter/Run")
+export const Run = Descriptor.TransientResource<RunValue>()("Shooter/Run")
 
 /**
  * How the last run ended, recorded by the game as it ends (see
@@ -1338,7 +1348,7 @@ export interface RunResultValue {
   /** What the run counted for stars (see `content/stars.ts`). */
   readonly tally: Tally
 }
-export const RunResult = Descriptor.Resource<RunResultValue | null>()("Shooter/RunResult")
+export const RunResult = Descriptor.TransientResource<RunResultValue | null>()("Shooter/RunResult")
 
 export interface StatsValue {
   readonly kills: number
@@ -1348,7 +1358,7 @@ export interface StatsValue {
   /** What the run counted so far, for stars. */
   readonly tally: Tally
 }
-export const Stats = Descriptor.Resource<StatsValue>()("Shooter/Stats")
+export const Stats = Descriptor.TransientResource<StatsValue>()("Shooter/Stats")
 
 /** What dealt a blow to the team: an enemy's attack, or (both `null`) anything else: a burn, the ground, a burst. */
 export interface RunLogSource {
@@ -1377,13 +1387,15 @@ export interface RunLogValue {
   readonly switches: number
 }
 export const emptyRunLog: RunLogValue = { waves: [], hurts: [], members: [], skills: [], knockouts: [], dashes: 0, switches: 0 }
-export const RunLog = Descriptor.Resource<RunLogValue>()("Shooter/RunLog")
+export const RunLog = Descriptor.TransientResource<RunLogValue>()("Shooter/RunLog")
 
 // ── Services (host capabilities) ──────────────────────────────────────────
 
 export const KeyboardInput = Descriptor.Service<KeyboardSource>()("Shooter/KeyboardInput")
 export const PointerInput = Descriptor.Service<PointerSource>()("Shooter/PointerInput")
 export const TouchInput = Descriptor.Service<TouchSource>()("Shooter/TouchInput")
+/** The same controls, for the HUD to draw (`TouchInput` only gives snapshots, and only to the system that captures them). */
+export const TouchPad = Descriptor.Service<TouchPadView>()("Shooter/TouchPad")
 export const PartyInput = Descriptor.Service<PartyTaps>()("Shooter/PartyInput")
 
 /** What the fixed update reads from the host: the current viewport size. */
@@ -1538,7 +1550,7 @@ export const Game = Schema.bind(
  * on, or a run over: lost (`GameOver`) or won (`Cleared`). Gameplay systems
  * run only while `Playing`.
  */
-export const Flow = Game.StateMachine("Shooter/Flow", { Menu: {}, Playing: {}, GameOver: {}, Cleared: {} })
+export const Flow = Machine.make(Game, "Shooter/Flow", { Menu: {}, Playing: {}, GameOver: {}, Cleared: {} })
 export type FlowState = Descriptor.StateName<typeof Flow.states>
 
 /**
@@ -1546,12 +1558,12 @@ export type FlowState = Descriptor.StateName<typeof Flow.states>
  * The check sees a hit-stop started earlier in the same step, so the freeze
  * takes effect immediately after the hit that caused it.
  */
-export const frozen = Game.Condition.check("frozen", {
+export const frozen = Condition.check(Game, "frozen", {
   resources: { hitStop: Game.System.readResource(HitStop) }
 }, ({ resources }) => resources.hitStop.get().remaining > 1e-9)
 
 /** The run is paused: the in-game menu is open. */
-export const paused = Game.Condition.check("paused", {
+export const paused = Condition.check(Game, "paused", {
   resources: { paused: Game.System.readResource(Paused) }
 }, ({ resources }) => resources.paused.get().paused)
 
@@ -1560,10 +1572,10 @@ export const paused = Game.Condition.check("paused", {
  * meanwhile stay in the device and are seen when the game resumes. It keeps
  * running while paused, so presses made in the menu are consumed and dropped.
  */
-export const whileRunning = [Game.Condition.not(frozen)] as const
+export const whileRunning = [Condition.not(frozen)] as const
 
 /** Run condition for systems that advance gameplay: playing, not paused, and not in a hit-stop. */
-export const whilePlaying = [Game.Condition.inState(Flow, "Playing"), Game.Condition.not(paused), Game.Condition.not(frozen)] as const
+export const whilePlaying = [Condition.inState(Flow, "Playing"), Condition.not(paused), Condition.not(frozen)] as const
 
 /**
  * Run condition for systems that must see every event of a run (game over):
@@ -1573,11 +1585,11 @@ export const whilePlaying = [Game.Condition.inState(Flow, "Playing"), Game.Condi
  * `ApplyUiRequests`), after these systems saw its events, and nothing
  * publishes any while it lasts.
  */
-export const whileRunIsLive = [Game.Condition.inState(Flow, "Playing"), Game.Condition.not(paused)] as const
+export const whileRunIsLive = [Condition.inState(Flow, "Playing"), Condition.not(paused)] as const
 
 /**
  * Entities that belong to one run. Despawned whenever a run starts (entering
  * `Playing`, a restart included), before `onEnter` spawns the next one; the
  * result screens keep the finished run on screen behind them.
  */
-export const RunScope = Game.EntityScope("Shooter/Run", { despawnOnEnter: [Flow, "Playing"] })
+export const RunScope = EntityScope.make(Game, "Shooter/Run", { despawnOnEnter: [Flow, "Playing"] })

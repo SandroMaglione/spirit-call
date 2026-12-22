@@ -17,6 +17,8 @@
  * steps, the aim circling the player, and every 120 steps a switch to the
  * next member, her special 30 steps later and her ultimate 70 steps later.
  */
+import * as Command from "@typeonce/ritmo/Command"
+import { matches } from "../features/matches.ts"
 import type { Keyboard, Pointer } from "@typeonce/ritmo-browser"
 import * as Random from "@typeonce/ritmo/Random"
 
@@ -112,10 +114,10 @@ const makeSystems = (tuning: TuningValue, name: PerfSceneName, enemies: number, 
 
   const populate = Game.System("Perf/Populate", {
     queries: { player: playerQuery },
-    commands: Game.System.commands(Game.System.spawns(Enemy, ...EnemyOptionalParts))
+    commands: Command.allow(Command.spawns(Enemy, ...EnemyOptionalParts))
   }, ({ queries, commands }) => {
-    const first = queries.player.each()[0]
-    const around = first === undefined ? { x: tuning.arena.width / 2, y: tuning.arena.height / 2 } : queries.player.data.position.get(first)
+    const first = matches(queries.player)[0]
+    const around = first === undefined ? { x: tuning.arena.width / 2, y: tuning.arena.height / 2 } : queries.player.read(first, "position")
     for (let index = 0; index < enemies; index++) commands.spawnIn(RunScope, next(around))
   })
 
@@ -124,25 +126,24 @@ const makeSystems = (tuning: TuningValue, name: PerfSceneName, enemies: number, 
       player: playerQuery,
       enemies: Game.Query({ selection: { position: Game.Query.write(Position), previous: Game.Query.write(PrevPosition), health: Game.Query.read(Health) }, with: [Enemy] })
     },
-    commands: Game.System.commands(Game.System.spawns(Enemy, ...EnemyOptionalParts))
+    commands: Command.allow(Command.spawns(Enemy, ...EnemyOptionalParts))
   }, ({ queries, commands }) => {
     steps += 1
-    const player = queries.player.each()[0]
+    const player = matches(queries.player)[0]
     if (player === undefined) return
-    const around = queries.player.data.position.get(player)
-    const crowd = queries.enemies.each()
-    const { data } = queries.enemies
+    const around = queries.player.read(player, "position")
+    const crowd = matches(queries.enemies)
     if (steps % ring.every === 0) {
       for (const entity of crowd) {
-        const at = data.position.get(entity)
+        const at = queries.enemies.read(entity, "position")
         if (Math.hypot(at.x - around.x, at.y - around.y) <= ring.far + 40) continue
         const back = ringAround(around)
-        data.position.set(entity, back)
-        data.previous.set(entity, back)
+        queries.enemies.write(entity, "position", back)
+        queries.enemies.write(entity, "previous", back)
       }
     }
     if (name === "kills") {
-      const alive = crowd.filter((entity) => data.health.get(entity).current > 0).length
+      const alive = crowd.filter((entity) => queries.enemies.read(entity, "health").current > 0).length
       for (let count = alive; count < enemies; count++) commands.spawnIn(RunScope, next(around))
     }
   })

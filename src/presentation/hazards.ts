@@ -8,6 +8,7 @@
  * out shows the same in greys. Still, like the floor around it; a few per
  * arena, so plain meshes (not batched).
  */
+import { matches } from "../features/matches.ts"
 import { CircleGeometry, Group, Mesh, MeshBasicMaterial, PlaneGeometry } from "three"
 import type { BufferGeometry, Material } from "three"
 import type { Vec2 } from "@typeonce/ritmo-math/Vec2"
@@ -109,10 +110,9 @@ export const ShowHazards = Game.System("Shooter/ShowHazards", {
   queries: { pools: Game.Query({ selection: { ground: Game.Query.read(Ground) } }) },
   services: { nodes: Game.System.service(RenderNodes) }
 }, ({ queries, services }) => {
-  const { data } = queries.pools
-  for (const entity of queries.pools.each()) {
-    const node = services.nodes.get(entity.id)
+  for (const entity of matches(queries.pools)) {
+    const node = services.nodes.get(entity)
     if (node?.kind !== "hazard") continue
-    node.show(data.ground.get(entity).out)
+    node.show(queries.pools.read(entity, "ground").out)
   }
 })

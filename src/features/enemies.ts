@@ -3,6 +3,8 @@
  * `PendingSpawn` first, whose warning marker is visible on the floor, so
  * nothing appears on top of the player unannounced.
  */
+import * as Command from "@typeonce/ritmo/Command"
+import { matches } from "./matches.ts"
 import { clampLength, length, moveToward, normalizeOr, scale, subtract, zero, type Vec2 } from "@typeonce/ritmo-math/Vec2"
 import * as FlowField from "@typeonce/ritmo-math/FlowField"
 import * as Ops from "@typeonce/ritmo/Ops"
@@ -186,7 +188,7 @@ export const respawnOf = (kind: EnemyKind, respawns: { readonly at: Vec2; readon
  */
 export const SpawnTrainingDummies = Game.System("Shooter/SpawnTrainingDummies", {
   resources: { tuning: Game.System.readResource(Tuning), challenge: Game.System.readResource(Challenge), level: Game.System.readResource(EnemyLevel) },
-  commands: Game.System.commands(Game.System.spawns(Enemy, ...EnemyOptionalParts, Immortal, Respawns))
+  commands: Command.allow(Command.spawns(Enemy, ...EnemyOptionalParts, Immortal, Respawns))
 }, ({ resources, commands }) => {
   const tuning = resources.tuning.get()
   const objective = tuning.challenges[resources.challenge.get()].objective
@@ -215,23 +217,22 @@ export const ProcessPendingSpawns = Game.System("Shooter/ProcessPendingSpawns", 
     waves: Game.System.readResource(Waves),
     challenge: Game.System.readResource(Challenge)
   },
-  commands: Game.System.commands(Game.System.spawns(Enemy, ...EnemyOptionalParts, PracticeUnit, Respawns), Game.System.despawns(PendingSpawn))
+  commands: Command.allow(Command.spawns(Enemy, ...EnemyOptionalParts, PracticeUnit, Respawns), Command.despawns(PendingSpawn))
 }, ({ queries, resources, commands }) => {
   const tuning = resources.tuning.get()
   const dt = resources.time.get().dt
   // Lasting until the team falls, each wave comes in stronger (see `waveLevelBonus`).
   const level = resources.level.get() + waveLevelBonus(tuning.challenges[resources.challenge.get()].objective, resources.waves.get().number)
-  const { data } = queries.pending
-  for (const entity of queries.pending.each()) {
-    const pending = data.pending.get(entity)
+  for (const entity of matches(queries.pending)) {
+    const pending = queries.pending.read(entity, "pending")
     const remaining = pending.remaining - dt
     if (remaining > 0) {
-      data.pending.set(entity, { ...pending, remaining })
+      queries.pending.write(entity, "pending", { ...pending, remaining })
       continue
     }
     commands.despawn(entity)
     // Alternate strafing directions so groups of shooters spread out.
-    const made = makeEnemy(tuning, pending.kind, pending.at, entity.id % 2 === 0 ? 1 : -1, level, pending.elite, pending.champion === true, pending.shield === true)
+    const made = makeEnemy(tuning, pending.kind, pending.at, entity % 2 === 0 ? 1 : -1, level, pending.elite, pending.champion === true, pending.shield === true)
     // Enemy Practice's: it holds its spot (see `KeepPracticeField`).
     const draft = pending.slot === undefined ? made : Game.Command.extend(made, [PracticeUnit, { slot: pending.slot }])
     commands.spawnIn(RunScope, pending.kind === "dummy"
@@ -283,17 +284,16 @@ export const SteerEnemies = Game.System("Shooter/SteerEnemies", {
     const dt = resources.time.get().dt
     // Enemies walk at their pace (slow motion), which tells how far one should have got in a step.
     const pace = enemyPace(resources.slowMotion.get())
-    const [player] = queries.player.each()
-    const herData = queries.player.data
-    const target = player === undefined ? undefined : herData.position.get(player)
+    const [player] = matches(queries.player)
+    const target = player === undefined ? undefined : queries.player.read(player, "position")
     // What the enemies make of her: open to a rush, or a threat to keep out of reach of (see `readPlayer`).
     const herRead = player === undefined || target === undefined
       ? undefined
-      : readPlayer(tuning, { at: target, aim: herData.aim.get(player), attack: herData.basicAttack.get(player), dashes: herData.dash.get(player).charges })
+      : readPlayer(tuning, { at: target, aim: queries.player.read(player, "aim"), attack: queries.player.read(player, "basicAttack"), dashes: queries.player.read(player, "dash").charges })
     const boxes = wallBoxes(queries.walls)
     // Pools enemies keep out of: fire anywhere, and the arena's basins (each enemy minds those it is not immune to).
     // The arena's hazards they also path around, as if walls (they are not: a push still sends them in).
-    const pools = queries.pools.each().map((pool) => queries.pools.data.ground.get(pool)).filter((pool) => active(pool) && (pool.element === "fire" || pool.timer === null))
+    const pools = matches(queries.pools).map((pool) => queries.pools.read(pool, "ground")).filter((pool) => active(pool) && (pool.element === "fire" || pool.timer === null))
     const laid = pools.flatMap((pool) => (pool.timer === null && pool.half !== null
       ? [{ minX: pool.center.x - pool.half.x, minY: pool.center.y - pool.half.y, maxX: pool.center.x + pool.half.x, maxY: pool.center.y + pool.half.y }]
       : []))
@@ -308,18 +308,17 @@ export const SteerEnemies = Game.System("Shooter/SteerEnemies", {
 
     grid.clear()
     bodies.length = 0
-    const enemies = queries.enemies.each()
-    const { data } = queries.enemies
+    const enemies = matches(queries.enemies)
     for (const entity of enemies) {
-      const position = data.position.get(entity)
-      const r = data.body.get(entity).radius
+      const position = queries.enemies.read(entity, "position")
+      const r = queries.enemies.read(entity, "body").radius
       grid.insert(bodies.length, position.x, position.y, r + tuning.crowd.spacing)
-      bodies.push({ x: position.x, y: position.y, r, id: entity.id })
+      bodies.push({ x: position.x, y: position.y, r, id: entity })
     }
     if (player !== undefined && target !== undefined) {
-      const r = herData.body.get(player).radius
+      const r = queries.player.read(player, "body").radius
       grid.insert(bodies.length, target.x, target.y, r + tuning.crowd.spacing)
-      bodies.push({ x: target.x, y: target.y, r, id: player.id })
+      bodies.push({ x: target.x, y: target.y, r, id: player })
     }
 
     // Engagement slots: free ones go to the circling skirmishers nearest the player.
@@ -330,24 +329,24 @@ export const SteerEnemies = Game.System("Shooter/SteerEnemies", {
         readonly entity: (typeof enemies)[number]
       }> = []
       for (const entity of enemies) {
-        if (behaviorOf(tuning, data.enemy.get(entity)).kind !== "skirmish") continue
-        const mode = data.mode.get(entity)._tag
+        if (behaviorOf(tuning, queries.enemies.read(entity, "enemy")).kind !== "skirmish") continue
+        const mode = queries.enemies.read(entity, "mode")._tag
         if (mode === "engage") engaged += 1
         // Open, she gets the circling ones at once.
-        else if (mode === "orbit" && (herRead?.opening === true || data.brain.get(entity).modeTimer >= tuning.crowd.minOrbitSeconds)) {
-          const position = data.position.get(entity)
+        else if (mode === "orbit" && (herRead?.opening === true || queries.enemies.read(entity, "brain").modeTimer >= tuning.crowd.minOrbitSeconds)) {
+          const position = queries.enemies.read(entity, "position")
           waiting.push({ distance: Ops.hypot(position.x - target.x, position.y - target.y), entity })
         }
       }
       waiting.sort((left, right) => left.distance - right.distance)
       for (const candidate of waiting.slice(0, Math.max(0, tuning.crowd.engagers - engaged))) {
-        data.mode.transition(candidate.entity, { from: "orbit", to: "engage" })
-        data.brain.update(candidate.entity, (brain) => ({ ...brain, modeTimer: 0 }))
+        queries.enemies.transition(candidate.entity, "mode", { from: "orbit", to: "engage" })
+        queries.enemies.update(candidate.entity, "brain", (brain) => ({ ...brain, modeTimer: 0 }))
       }
     }
 
     // Enemies turned to her side (see `Turned`) and those still against her: each goes for the nearest of the other.
-    const sides = enemies.map((entity) => ({ id: entity.id, at: data.position.get(entity), turned: data.turned.has(entity) }))
+    const sides = enemies.map((entity) => ({ id: entity, at: queries.enemies.read(entity, "position"), turned: queries.enemies.read(entity, "turned") !== undefined }))
     /** Where an enemy goes: a turned one, to the nearest still against her; the others, to her or a turned one, the nearer. */
     const goalOf = (id: number, at: Vec2, turned: boolean): { readonly at: Vec2; readonly her: boolean } | undefined => {
       const others = sides.filter((side) => side.id !== id && side.turned !== turned).map((side) => ({ at: side.at, her: false }))
@@ -357,55 +356,55 @@ export const SteerEnemies = Game.System("Shooter/SteerEnemies", {
     }
 
     for (const entity of enemies) {
-      const kind = data.enemy.get(entity).kind
+      const kind = queries.enemies.read(entity, "enemy").kind
       const spec = tuning.enemies[kind]
-      const chase = goalOf(entity.id, data.position.get(entity), data.turned.has(entity))
+      const chase = goalOf(entity, queries.enemies.read(entity, "position"), queries.enemies.read(entity, "turned") !== undefined)
       // What it makes of the one it goes for: only she is read (see `readPlayer`).
       const read = chase?.her === true ? herRead : undefined
       // Speed is a stat, so what changes stats (levels) changes it.
       // Closing in on her while she is open, a melee enemy rushes.
-      const behavior = behaviorOf(tuning, data.enemy.get(entity))
-      const closing = behavior.kind === "chase" || (behavior.kind === "skirmish" && data.mode.get(entity)._tag === "engage")
-      const speed = data.stats.get(entity).speed * (closing && read?.opening === true ? tuning.reading.rushSpeed : 1)
-      const position = data.position.get(entity)
-      const radius = data.body.get(entity).radius
-      const attacker = data.attacker.get(entity)
-      const phase = data.phase.get(entity)._tag
+      const behavior = behaviorOf(tuning, queries.enemies.read(entity, "enemy"))
+      const closing = behavior.kind === "chase" || (behavior.kind === "skirmish" && queries.enemies.read(entity, "mode")._tag === "engage")
+      const speed = queries.enemies.read(entity, "stats").speed * (closing && read?.opening === true ? tuning.reading.rushSpeed : 1)
+      const position = queries.enemies.read(entity, "position")
+      const radius = queries.enemies.read(entity, "body").radius
+      const attacker = queries.enemies.read(entity, "attacker")
+      const phase = queries.enemies.read(entity, "phase")._tag
 
       // Stunned: it stands where it is (a push still slides it).
-      if (data.stunned.get(entity).remaining > 0) {
-        data.velocity.set(entity, zero)
+      if (queries.enemies.read(entity, "stunned").remaining > 0) {
+        queries.enemies.write(entity, "velocity", zero)
         continue
       }
 
       // A charge moves straight down its lane at full speed, ignoring crowding.
-      const attack = currentAttack(tuning, data.enemy.get(entity), attacker)
+      const attack = currentAttack(tuning, queries.enemies.read(entity, "enemy"), attacker)
       if (attack?.kind === "charge" && phase === "active" && attacker.area?.kind === "lane") {
-        data.velocity.set(entity, scale(attacker.area.direction, attack.speed))
+        queries.enemies.write(entity, "velocity", scale(attacker.area.direction, attack.speed))
         continue
       }
 
       // Skirmish turns: an attack (its recovery) or a long engagement sends the enemy back; retreats end in circling.
-      let mode = data.mode.get(entity)._tag
+      let mode = queries.enemies.read(entity, "mode")._tag
       if (behavior.kind === "skirmish") {
         const before = mode
-        const turn = skirmishTurn(behavior, mode, phase, data.brain.get(entity).modeTimer + dt)
+        const turn = skirmishTurn(behavior, mode, phase, queries.enemies.read(entity, "brain").modeTimer + dt)
         mode = turn.mode
-        if (before === "engage" && mode === "retreat") data.mode.transition(entity, { from: "engage", to: "retreat" })
-        else if (before === "retreat" && mode === "orbit") data.mode.transition(entity, { from: "retreat", to: "orbit" })
-        data.brain.update(entity, (brain) => ({ ...brain, modeTimer: turn.modeTimer }))
+        if (before === "engage" && mode === "retreat") queries.enemies.transition(entity, "mode", { from: "engage", to: "retreat" })
+        else if (before === "retreat" && mode === "orbit") queries.enemies.transition(entity, "mode", { from: "retreat", to: "orbit" })
+        queries.enemies.update(entity, "brain", (brain) => ({ ...brain, modeTimer: turn.modeTimer }))
       }
 
       // Staggered: while a hit's push is strong, the enemy slides with it instead of walking.
-      if (length(data.knockback.get(entity)) > tuning.knockback.staggerSpeed) {
-        data.velocity.set(entity, zero)
+      if (length(queries.enemies.read(entity, "knockback")) > tuning.knockback.staggerSpeed) {
+        queries.enemies.write(entity, "velocity", zero)
         continue
       }
 
       // Attacks are commitments: it stands its ground from the windup to the end of the recovery,
       // unmoved by the crowd too, so the attack lands where its telegraph showed.
       if (phase !== "ready") {
-        data.velocity.set(entity, zero)
+        queries.enemies.write(entity, "velocity", zero)
         continue
       }
       let desired: Vec2 = zero
@@ -417,19 +416,19 @@ export const SteerEnemies = Game.System("Shooter/SteerEnemies", {
         // Seeing her over the arena's pools counts (shots fly over them); only walls hide her.
         const sight = way === toward || hasLineOfSight(position, chase.at, radius, boxes)
         const distance = length(subtract(chase.at, position))
-        const steering = steer(tuning, behavior, mode, data.brain.get(entity), { toward, way, sight, distance, speed, dt })
+        const steering = steer(tuning, behavior, mode, queries.enemies.read(entity, "brain"), { toward, way, sight, distance, speed, dt })
         // Under her threat, a skirmisher whose turn it is keeps just out of her reach, circling, until it runs out of patience.
-        const wary = behavior.kind === "skirmish" && mode === "engage" && read !== undefined && read.threatens(position) && data.brain.get(entity).modeTimer < tuning.reading.patience
-        const side = { x: -toward.y * data.brain.get(entity).strafe, y: toward.x * data.brain.get(entity).strafe }
+        const wary = behavior.kind === "skirmish" && mode === "engage" && read !== undefined && read.threatens(position) && queries.enemies.read(entity, "brain").modeTimer < tuning.reading.patience
+        const side = { x: -toward.y * queries.enemies.read(entity, "brain").strafe, y: toward.x * queries.enemies.read(entity, "brain").strafe }
         const backing = read !== undefined && distance < read.reach ? 1 : 0
         const holding = wary ? normalizeOr({ x: side.x - toward.x * backing, y: side.y - toward.y * backing }, side) : null
         // Never into a pool it would take harm from: along its edge instead, and out at once if pushed in.
-        const affinities = data.affinities.get(entity)
+        const affinities = queries.enemies.read(entity, "affinities")
         const minded = pools.filter((pool) => durationFactor(tuning, affinities[pool.element]) > 0)
         const wanted = holding === null ? steering.desired : scale(holding, speed * tuning.crowd.orbitSpeed)
         // Pressed into a corner, getting nowhere: it follows the wall out for a while (see `Tuning.unstick`).
         const rules = tuning.unstick
-        const brain = data.brain.get(entity)
+        const brain = queries.enemies.read(entity, "brain")
         let { pressedAt, stuck, unstick } = brain
         let goal = wanted
         if (unstick !== null && unstick.remaining > 0) {
@@ -462,7 +461,7 @@ export const SteerEnemies = Game.System("Shooter/SteerEnemies", {
           }
         }
         desired = minded.length === 0 ? goal : keepOut(goal, position, radius, speed, minded, tuning.crowd.hazardMargin)
-        data.brain.set(entity, { ...steering.brain, pressedAt, stuck, unstick })
+        queries.enemies.write(entity, "brain", { ...steering.brain, pressedAt, stuck, unstick })
       }
 
       // Separation from nearby bodies (other enemies and the player).
@@ -471,38 +470,37 @@ export const SteerEnemies = Game.System("Shooter/SteerEnemies", {
       const reach = radius + tuning.crowd.spacing
       grid.forEachIn(position.x - reach, position.y - reach, position.x + reach, position.y + reach, (index) => {
         const other = bodies[index]!
-        if (other.id === entity.id) return
+        if (other.id === entity) return
         const dx = position.x - other.x
         const dy = position.y - other.y
         const distance = Ops.hypot(dx, dy)
         const minimum = radius + other.r + tuning.crowd.spacing
         if (distance >= minimum) return
         const overlap = minimum - distance
-        const nx = distance > 1e-6 ? dx / distance : (entity.id % 2 === 0 ? 1 : -1)
+        const nx = distance > 1e-6 ? dx / distance : (entity % 2 === 0 ? 1 : -1)
         const ny = distance > 1e-6 ? dy / distance : 0
         pushX += nx * overlap * tuning.crowd.separation
         pushY += ny * overlap * tuning.crowd.separation
       })
 
       // Leaving a charge drops the charge speed at once.
-      const velocity = clampLength(data.velocity.get(entity), Math.max(speed, 1))
+      const velocity = clampLength(queries.enemies.read(entity, "velocity"), Math.max(speed, 1))
       const steered = moveToward(velocity, desired, Math.max(spec.acceleration, 1) * dt)
-      data.velocity.set(entity, { x: steered.x + pushX * dt * 10, y: steered.y + pushY * dt * 10 })
+      queries.enemies.write(entity, "velocity", { x: steered.x + pushX * dt * 10, y: steered.y + pushY * dt * 10 })
     }
 
     // Shields turn toward the player at their turn rate.
     if (target !== undefined) {
-      const shields = queries.shields.data
-      for (const entity of queries.shields.each()) {
-        const shield = shields.shield.get(entity)
-        const position = shields.position.get(entity)
+      for (const entity of matches(queries.shields)) {
+        const shield = queries.shields.read(entity, "shield")
+        const position = queries.shields.read(entity, "position")
         const want = Ops.atan2(target.y - position.y, target.x - position.x)
         const have = Ops.atan2(shield.facing.y, shield.facing.x)
         let delta = want - have
         while (delta > Math.PI) delta -= Math.PI * 2
         while (delta < -Math.PI) delta += Math.PI * 2
         const step = Math.max(-shield.turnRate * dt, Math.min(shield.turnRate * dt, delta))
-        shields.shield.set(entity, { ...shield, facing: { x: Ops.cos(have + step), y: Ops.sin(have + step) } })
+        queries.shields.write(entity, "shield", { ...shield, facing: { x: Ops.cos(have + step), y: Ops.sin(have + step) } })
       }
     }
 })

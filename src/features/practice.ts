@@ -11,6 +11,8 @@
  * holds a spot of its own when asked (see `Tuning.champions`). It goes on
  * until the team falls.
  */
+import * as Command from "@typeonce/ritmo/Command"
+import { matches } from "./matches.ts"
 import * as Random from "@typeonce/ritmo/Random"
 import type { Tuning as TuningValue } from "../config/tuning.ts"
 import type { EliteElement } from "../content/challenges.ts"
@@ -61,7 +63,7 @@ export const KeepPracticeField = Game.System("Shooter/KeepPracticeField", {
     time: Game.System.readResource(Time),
     rng: Game.System.writeResource(Rng)
   },
-  commands: Game.System.commands(Game.System.spawns(PendingSpawn))
+  commands: Command.allow(Command.spawns(PendingSpawn))
 }, ({ queries, resources, commands }) => {
   const tuning = resources.tuning.get()
   const objective = tuning.challenges[resources.challenge.get()].objective
@@ -81,15 +83,15 @@ export const KeepPracticeField = Game.System("Shooter/KeepPracticeField", {
     }
   }
   const held = new Set([
-    ...queries.units.each().map((entity) => queries.units.data.unit.get(entity).slot),
-    ...queries.pending.each().flatMap((entity) => (queries.pending.data.pending.get(entity).slot === undefined ? [] : [queries.pending.data.pending.get(entity).slot!]))
+    ...matches(queries.units).map((entity) => queries.units.read(entity, "unit").slot),
+    ...matches(queries.pending).flatMap((entity) => (queries.pending.read(entity, "pending").slot === undefined ? [] : [queries.pending.read(entity, "pending").slot!]))
   ])
   // More picks than fit: a spot that empties takes the next pick in turn (the champion's keeps its kind).
   const turns = new Set(spots.filter((spot) => spot.champion !== true).map((spot) => spot.kind)).size < picks.length
   const dt = resources.time.get().dt
   const random = Random.draw(resources.rng)
-  const first = queries.player.each()[0]
-  const player = first === undefined ? undefined : queries.player.data.position.get(first)
+  const first = matches(queries.player)[0]
+  const player = first === undefined ? undefined : queries.player.read(first, "position")
   const boxes = wallBoxes(queries.walls)
   const { elites, elements = eliteElements, shields = false } = resources.practice.get()
   spots = spots.map((spot, slot) => {

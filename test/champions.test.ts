@@ -3,6 +3,10 @@
  * further, the hardest enemy of a challenge, that stays across waves and must
  * fall before the challenge clears.
  */
+import * as Command from "@typeonce/ritmo/Command"
+import * as Events from "@typeonce/ritmo/Events"
+import * as Inspector from "@typeonce/ritmo/Inspector"
+import { matches } from "../src/features/matches.ts"
 import { describe, expect, it } from "vitest"
 
 import { defaultTuning, engine } from "../src/config/tuning.ts"
@@ -43,40 +47,40 @@ const Field = Game.Inspector("Test/Champions", {
   resources: { waves: Game.System.readResource(Waves) }
 }, ({ queries, resources }) => ({
   waves: resources.waves.get(),
-  enemies: queries.enemies.each().map((entity) => ({
-    id: entity.id,
-    kind: queries.enemies.data.enemy.get(entity).kind,
-    champion: queries.enemies.data.enemy.get(entity).champion,
-    health: queries.enemies.data.health.get(entity),
-    stats: queries.enemies.data.stats.get(entity),
-    radius: queries.enemies.data.body.get(entity).radius,
-    affinities: queries.enemies.data.affinities.get(entity),
-    element: queries.enemies.data.elite.get(entity)?.element ?? null,
-    cooldown: queries.enemies.data.attacker.get(entity).cooldown
+  enemies: matches(queries.enemies).map((entity) => ({
+    id: entity,
+    kind: queries.enemies.read(entity, "enemy").kind,
+    champion: queries.enemies.read(entity, "enemy").champion,
+    health: queries.enemies.read(entity, "health"),
+    stats: queries.enemies.read(entity, "stats"),
+    radius: queries.enemies.read(entity, "body").radius,
+    affinities: queries.enemies.read(entity, "affinities"),
+    element: queries.enemies.read(entity, "elite")?.element ?? null,
+    cooldown: queries.enemies.read(entity, "attacker").cooldown
   }))
 }))
 
 /** Removes every enemy but champions as soon as it appears; with `champions`, champions too. */
-const wipe = (champions: boolean) => Game.System("Test/Wipe", { queries: { enemies: Game.Query({ selection: { enemy: Game.Query.read(Enemy) } }) }, commands: Game.System.commands(Game.System.despawns(Enemy)) }, ({ queries, commands }) => {
-  for (const entity of queries.enemies.each()) if (champions || !queries.enemies.data.enemy.get(entity).champion) commands.despawn(entity)
+const wipe = (champions: boolean) => Game.System("Test/Wipe", { queries: { enemies: Game.Query({ selection: { enemy: Game.Query.read(Enemy) } }) }, commands: Command.allow(Command.despawns(Enemy)) }, ({ queries, commands }) => {
+  for (const entity of matches(queries.enemies)) if (champions || !queries.enemies.read(entity, "enemy").champion) commands.despawn(entity)
 })
 
 /** Keeps the player untouchable, so only the objective ends the run. */
 const Shield = Game.System("Test/Shield", { queries: { player: Game.Query({ selection: { invulnerable: Game.Query.write(Invulnerable) }, with: [Player] }) } }, ({ queries }) => {
-  for (const entity of queries.player.each()) queries.player.data.invulnerable.set(entity, { remaining: 10 })
+  for (const entity of matches(queries.player)) queries.player.write(entity, "invulnerable", { remaining: 10 })
 })
 
 /** The swarm challenge (replaced by the test's) with waves on, stepped with the field wiped as it comes. */
 const play = (tuning: Tuning) => {
   const run = start({ tuning, waves: true, challenge: "swarm" })
-  const flow = () => run.runtime.inspect(ReadFlow)
+  const flow = () => Inspector.run(run.runtime, ReadFlow)
   const tick = (count: number, champions: boolean) => {
     for (let index = 0; index < count; index++) {
       expectOk(run.runtime.tick(Game.Schedule(Shield, wipe(champions), Game.Schedule.applyDeferred())))
       run.step()
     }
   }
-  return { ...run, flow, tick, field: () => run.runtime.inspect(Field) }
+  return { ...run, flow, tick, field: () => Inspector.run(run.runtime, Field) }
 }
 
 const timing = defaultTuning.waves
@@ -86,7 +90,7 @@ describe("champions", () => {
   it("come alone, bigger, much tougher, stronger, faster, and carrying their element like an elite", () => {
     const run = start({ tuning: withChallenge({ objective: clearWaves(), waves: { scripted: [[champion("chaser", "fire")]], endless: null } }), waves: true, challenge: "swarm" })
     run.step(steps(timing.firstDelay + timing.spawnWarning) + 3)
-    const [one, ...rest] = run.runtime.inspect(Field).enemies
+    const [one, ...rest] = Inspector.run(run.runtime, Field).enemies
     // Chasers come in groups; a champion comes alone.
     expect(rest).toEqual([])
     const base = enemyStats(plainEnemies(defaultTuning), "chaser", 1)
@@ -123,7 +127,7 @@ describe("champions", () => {
     for (let step = 0; step < steps(12); step++) {
       expectOk(run.runtime.tick(Game.Schedule(Shield)))
       run.step()
-      const brute = run.runtime.inspect(Field).enemies.find((enemy) => enemy.champion)
+      const brute = Inspector.run(run.runtime, Field).enemies.find((enemy) => enemy.champion)
       if (brute !== undefined) longest = Math.max(longest, brute.cooldown)
     }
     const slowest = Math.max(...movesetOf(defaultTuning, { kind: "brute", champion: true }).map((attack) => attack.cooldown))
@@ -161,9 +165,9 @@ describe("champions", () => {
 
   it("join Enemy Practice when asked: a champion of the first pick that fights up close, with the others", () => {
     const run = start({ flow: "Menu", waves: true })
-    run.runtime.send(UiRequest, { kind: "start", team: [{ character: "swordsman" }], challenge: "practice", enemyLevel: 1, practice: { kinds: ["sniper", "chaser"], elites: false, champion: true } })
+    Events.send(run.runtime, UiRequest, { kind: "start", team: [{ character: "swordsman" }], challenge: "practice", enemyLevel: 1, practice: { kinds: ["sniper", "chaser"], elites: false, champion: true } })
     run.step(steps(timing.firstDelay + 10 * timing.spawnInterval + timing.spawnWarning) + 3)
-    const champions = run.runtime.inspect(Field).enemies.filter((enemy) => enemy.champion)
+    const champions = Inspector.run(run.runtime, Field).enemies.filter((enemy) => enemy.champion)
     expect(champions.map((enemy) => enemy.kind)).toEqual(["chaser"])
     expect(champions[0]!.element).not.toBeNull()
   })

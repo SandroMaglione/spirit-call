@@ -5,7 +5,8 @@
  * frontal shield facing the blow stops it.
  */
 import type { EntityId, Handle } from "@typeonce/ritmo/Entity"
-import type { QueryData, QueryEntity } from "@typeonce/ritmo/Query"
+import type { QueryMatch } from "@typeonce/ritmo/Query"
+import type { QueryHandle } from "@typeonce/ritmo/System"
 import { sweepCircleCircle } from "@typeonce/ritmo-math/Collide2"
 import type { Vec2 } from "@typeonce/ritmo-math/Vec2"
 import * as Ops from "@typeonce/ritmo/Ops"
@@ -14,7 +15,7 @@ import { Dash, Game, Health, Hurtbox, Invulnerable, Position, Shield } from "../
 import type { Faction, Root } from "../schema.ts"
 
 export interface Target {
-  readonly entity: EntityId<typeof Game.schema, typeof Root>
+  readonly entity: EntityId<typeof Root>
   readonly id: Handle<typeof Root, typeof Health>
   readonly at: Vec2
   readonly radius: number
@@ -41,19 +42,19 @@ export const Targets = Game.Query({
 
 /** A match of `Targets` as a `Target`. */
 export const targetOf = (
-  entity: QueryEntity<typeof Game.schema, typeof Targets>,
-  data: QueryData<typeof Targets>
+  entity: QueryMatch<typeof Targets>,
+  targets: QueryHandle<typeof Targets>
 ): Target => {
-  const hurtbox = data.hurtbox.get(entity)
-  const shield = data.shield.get(entity)
-  const dash = data.dash.get(entity)
+  const hurtbox = targets.read(entity, "hurtbox")
+  const shield = targets.read(entity, "shield")
+  const dash = targets.read(entity, "dash")
   return {
-    entity: entity.id,
-    id: Game.Entity.handle(entity.id, Health),
-    at: data.position.get(entity),
+    entity,
+    id: Game.Entity.handle(entity, Health),
+    at: targets.read(entity, "position"),
     radius: hurtbox.radius,
     faction: hurtbox.faction,
-    invulnerable: (data.invulnerable.get(entity)?.remaining ?? 0) > 0,
+    invulnerable: (targets.read(entity, "invulnerable")?.remaining ?? 0) > 0,
     shield: shield === undefined ? undefined : { facing: shield.facing, cosHalfAngle: Ops.cos(shield.halfAngle) },
     dashed: dash === undefined ? undefined : { from: dash.from, since: dash.since }
   }

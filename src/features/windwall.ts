@@ -13,6 +13,8 @@
  *   off, and untouchable: shots pass under it, blows miss it), then falls,
  *   and the fall is its blow.
  */
+import * as Command from "@typeonce/ritmo/Command"
+import { matches } from "./matches.ts"
 import { normalizeOr, subtract, type Vec2 } from "@typeonce/ritmo-math/Vec2"
 import * as Ops from "@typeonce/ritmo/Ops"
 import { Cast, Damage, Disarmed, Enemy, Game, Health, Hurtbox, Invulnerable, Lifted, Mantle, noMantle, Player, Position, Stunned, Time } from "../schema.ts"
@@ -74,19 +76,18 @@ export const KeepMantle = Game.System("Shooter/KeepMantle", {
     resources.mantle.set({ ...noMantle, at: mantle.at })
     return
   }
-  const [field] = queries.field.each()
-  const at = field === undefined ? mantle.at : queries.field.data.position.get(field)
+  const [field] = matches(queries.field)
+  const at = field === undefined ? mantle.at : queries.field.read(field, "position")
   let nextTick = mantle.nextTick - dt
   if (nextTick <= 1e-9) {
     nextTick += mantle.effect.tick
-    const bodies = queries.bodies.data
-    if (mantle.blow !== null && mantle.effect.power > 0) for (const body of queries.bodies.each()) {
-      const invulnerable = bodies.invulnerable.get(body)
+    if (mantle.blow !== null && mantle.effect.power > 0) for (const body of matches(queries.bodies)) {
+      const invulnerable = queries.bodies.read(body, "invulnerable")
       if (invulnerable !== undefined && invulnerable.remaining > 0) continue
-      const where = bodies.position.get(body)
+      const where = queries.bodies.read(body, "position")
       const away = subtract(where, at)
-      if (Ops.hypot(away.x, away.y) > mantle.effect.radius + bodies.hurtbox.get(body).radius) continue
-      events.damage.emit({ target: Game.Entity.handle(body.id, Health), faction: "player", direction: normalizeOr(away, { x: 1, y: 0 }), blow: mantle.blow })
+      if (Ops.hypot(away.x, away.y) > mantle.effect.radius + queries.bodies.read(body, "hurtbox").radius) continue
+      events.damage.emit({ target: Game.Entity.handle(body, Health), faction: "player", direction: normalizeOr(away, { x: 1, y: 0 }), blow: mantle.blow })
     }
   }
   resources.mantle.set({ ...mantle, remaining, at, nextTick })
@@ -98,21 +99,20 @@ export const CastLifts = Game.System("Shooter/CastLifts", {
     enemies: Game.Query({ selection: { enemy: Game.Query.read(Enemy), position: Game.Query.read(Position), stunned: Game.Query.write(Stunned), disarmed: Game.Query.write(Disarmed), invulnerable: Game.Query.write(Invulnerable) }, with: [Health] })
   },
   events: { cast: Game.System.readEvent(Cast) },
-  commands: Game.System.commands(Game.System.inserts(Lifted))
+  commands: Command.allow(Command.inserts(Lifted))
 }, ({ queries, events, commands }) => {
   for (const cast of events.cast.all()) {
     const effect = cast.effect
     if (effect.kind !== "lift") continue
     const blow: Blow = castBlow(cast, effect)
-    const { data } = queries.enemies
-    for (const entity of queries.enemies.each()) {
-      const at = data.position.get(entity)
+    for (const entity of matches(queries.enemies)) {
+      const at = queries.enemies.read(entity, "position")
       // Never a champion: skills do not take the fight's own out of it.
-      if (data.enemy.get(entity).champion || Ops.hypot(at.x - cast.from.x, at.y - cast.from.y) > effect.radius) continue
-      data.stunned.update(entity, ({ remaining }) => ({ remaining: Math.max(remaining, effect.seconds) }))
-      data.disarmed.update(entity, ({ remaining }) => ({ remaining: Math.max(remaining, effect.seconds) }))
+      if (queries.enemies.read(entity, "enemy").champion || Ops.hypot(at.x - cast.from.x, at.y - cast.from.y) > effect.radius) continue
+      queries.enemies.update(entity, "stunned", ({ remaining }) => ({ remaining: Math.max(remaining, effect.seconds) }))
+      queries.enemies.update(entity, "disarmed", ({ remaining }) => ({ remaining: Math.max(remaining, effect.seconds) }))
       // Out of the fight while up: the team cannot touch it either.
-      data.invulnerable.update(entity, ({ remaining }) => ({ remaining: Math.max(remaining, effect.seconds) }))
+      queries.enemies.update(entity, "invulnerable", ({ remaining }) => ({ remaining: Math.max(remaining, effect.seconds) }))
       commands.insert(entity, [Lifted, { remaining: effect.seconds, seconds: effect.seconds, rise: effect.rise, blow }])
     }
   }
@@ -123,20 +123,19 @@ export const UpdateLifted = Game.System("Shooter/UpdateLifted", {
   queries: { lifted: Game.Query({ selection: { lifted: Game.Query.write(Lifted), invulnerable: Game.Query.write(Invulnerable) }, with: [Health] }) },
   resources: { time: Game.System.readResource(Time) },
   events: { damage: Game.System.writeEvent(Damage) },
-  commands: Game.System.commands(Game.System.removes(Lifted))
+  commands: Command.allow(Command.removes(Lifted))
 }, ({ queries, resources, events, commands }) => {
   const dt = resources.time.get().dt
-  const { data } = queries.lifted
-  for (const entity of queries.lifted.each()) {
-    const lifted = data.lifted.get(entity)
+  for (const entity of matches(queries.lifted)) {
+    const lifted = queries.lifted.read(entity, "lifted")
     const remaining = lifted.remaining - dt
     if (remaining > 0) {
-      data.lifted.set(entity, { ...lifted, remaining })
+      queries.lifted.write(entity, "lifted", { ...lifted, remaining })
       continue
     }
     commands.remove(entity, Lifted)
     // Back in the fight as it lands: its fall lands on it.
-    data.invulnerable.set(entity, { remaining: 0 })
-    events.damage.emit({ target: Game.Entity.handle(entity.id, Health), faction: "player", direction: { x: 0, y: 1 }, blow: lifted.blow })
+    queries.lifted.write(entity, "invulnerable", { remaining: 0 })
+    events.damage.emit({ target: Game.Entity.handle(entity, Health), faction: "player", direction: { x: 0, y: 1 }, blow: lifted.blow })
   }
 })

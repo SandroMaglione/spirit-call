@@ -8,6 +8,8 @@
  * immediately; values copied at spawn (radius, HP) apply to entities spawned
  * afterwards, so restart the run to see them everywhere.
  */
+import * as Command from "@typeonce/ritmo/Command"
+import { matches } from "../features/matches.ts"
 import { overlapsCircle, type Box2 } from "@typeonce/ritmo-math/Box2"
 import type { Vec2 } from "@typeonce/ritmo-math/Vec2"
 import * as Random from "@typeonce/ritmo/Random"
@@ -82,7 +84,7 @@ export const ApplyDevCommands = Game.System("Shooter/ApplyDevCommands", {
   },
   resources: { tuning: Game.System.writeResource(Tuning), rng: Game.System.writeResource(Rng) },
   services: { commands: Game.System.service(DevCommands) },
-  commands: Game.System.commands(Game.System.spawns(PendingSpawn), Game.System.despawns(Enemy, PendingSpawn))
+  commands: Command.allow(Command.spawns(PendingSpawn), Command.despawns(Enemy, PendingSpawn))
 }, ({ queries, resources, services, commands }) => {
   const queue = services.commands
   if (queue.crash) {
@@ -100,14 +102,14 @@ export const ApplyDevCommands = Game.System("Shooter/ApplyDevCommands", {
 
   if (queue.clear) {
     queue.clear = false
-    for (const entity of queries.enemies.each()) commands.despawn(entity)
-    for (const entity of queries.pending.each()) commands.despawn(entity)
+    for (const entity of matches(queries.enemies)) commands.despawn(entity)
+    for (const entity of matches(queries.pending)) commands.despawn(entity)
   }
 
   if (queue.spawns.length > 0) {
     const tuning = resources.tuning.get()
-    const playerEntity = queries.player.each()[0]
-    const player = playerEntity === undefined ? { x: tuning.arena.width / 2, y: tuning.arena.height / 2 } : queries.player.data.position.get(playerEntity)
+    const playerEntity = matches(queries.player)[0]
+    const player = playerEntity === undefined ? { x: tuning.arena.width / 2, y: tuning.arena.height / 2 } : queries.player.read(playerEntity, "position")
     const boxes = wallBoxes(queries.walls)
     const random = Random.draw(resources.rng)
     for (const entry of queue.spawns) {

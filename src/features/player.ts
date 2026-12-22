@@ -2,6 +2,7 @@
  * The controlled character (the team member on the field, see
  * `features/team.ts`): running at her speed, aiming, facing, and dashing.
  */
+import { matches } from "./matches.ts"
 import { clampLength, length, moveToward, normalizeOr, scale, subtract } from "@typeonce/ritmo-math/Vec2"
 import { Action, Aim, Airborne, Arrival, CombatStats, Controls, Dash, Facing, Game, Invulnerable, Member, Overcharged, Passives, Player, Position, Raising, Time, Tuning, Velocity, BasicAttack } from "../schema.ts"
 import { charging } from "./basic-attack.ts"
@@ -52,23 +53,22 @@ export const ControlPlayer = Game.System("Shooter/ControlPlayer", {
   const controls = resources.controls.get()
   const tuning = resources.tuning.get()
   const dt = resources.time.get().dt
-  const { data } = queries.player
-  for (const entity of queries.player.each()) {
+  for (const entity of matches(queries.player)) {
     // Her own dash (see `dashOf`): how many, how far, how soon back, how long untouchable.
-    const own = dashOf(tuning, data.member.get(entity).character, traitsIn(data.passives.get(entity)))
+    const own = dashOf(tuning, queries.player.read(entity, "member").character, traitsIn(queries.player.read(entity, "passives")))
     const dashSpeed = own.distance / own.duration
     // Overcharged (see `OverchargeEffect`): quicker, and a spent dash comes back all but at once.
-    const surge = data.overcharged.get(entity)?.effect ?? null
+    const surge = queries.player.read(entity, "overcharged")?.effect ?? null
     const recharge = surge === null ? own.cooldown : Math.min(own.cooldown, surge.dash)
-    const position = data.position.get(entity)
-    const aim = normalizeOr(subtract(controls.aimPoint, position), data.aim.get(entity))
-    data.aim.set(entity, aim)
-    const facing = data.facing.get(entity)
+    const position = queries.player.read(entity, "position")
+    const aim = normalizeOr(subtract(controls.aimPoint, position), queries.player.read(entity, "aim"))
+    queries.player.write(entity, "aim", aim)
+    const facing = queries.player.read(entity, "facing")
     const hold = Math.max(0, facing.hold - dt)
     const faces = hold <= 0 && length(controls.move) > 0 ? normalizeOr(controls.move, facing.direction) : facing.direction
-    data.facing.set(entity, { direction: faces, hold })
+    queries.player.write(entity, "facing", { direction: faces, hold })
 
-    const dash = data.dash.get(entity)
+    const dash = queries.player.read(entity, "dash")
     let remaining = dash.remaining
     let direction = dash.direction
     // Spent charges come back one at a time.
@@ -79,7 +79,7 @@ export const ControlPlayer = Game.System("Shooter/ControlPlayer", {
       cooldown = charges < own.charges ? cooldown + recharge : 0
     }
     // Raising a guard, in the air, or held coming in after a fall, she stands: a dash under way stops, and a press is dropped.
-    const rooted = data.raising.has(entity) || data.airborne.has(entity) || resources.arrival.get().remaining > 0
+    const rooted = queries.player.read(entity, "raising") !== undefined || queries.player.read(entity, "airborne") !== undefined || resources.arrival.get().remaining > 0
     if (rooted) remaining = 0
     let buffered = rooted ? 0 : controls.dashPressed ? own.inputBuffer : Math.max(0, dash.buffered - dt)
     let since = dash.since === null ? null : dash.since + dt
@@ -96,23 +96,23 @@ export const ControlPlayer = Game.System("Shooter/ControlPlayer", {
       since = 0
       perfect = false
       from = position
-      const invulnerable = data.invulnerable.get(entity).remaining
-      data.invulnerable.set(entity, { remaining: Math.max(invulnerable, own.invulnerability) })
+      const invulnerable = queries.player.read(entity, "invulnerable").remaining
+      queries.player.write(entity, "invulnerable", { remaining: Math.max(invulnerable, own.invulnerability) })
     }
 
     if (remaining > 0) {
       const covered = Math.min(dt, remaining)
       remaining -= covered
-      data.velocity.set(entity, scale(direction, dashSpeed * covered / dt))
+      queries.player.write(entity, "velocity", scale(direction, dashSpeed * covered / dt))
     } else {
       // Leaving a dash keeps some momentum, then normal running takes over.
-      const runSpeed = data.stats.get(entity).speed * (surge === null ? 1 : surge.speed)
-      const carried = clampLength(data.velocity.get(entity), Math.max(runSpeed, dashSpeed * own.exitSpeedFactor))
+      const runSpeed = queries.player.read(entity, "stats").speed * (surge === null ? 1 : surge.speed)
+      const carried = clampLength(queries.player.read(entity, "velocity"), Math.max(runSpeed, dashSpeed * own.exitSpeedFactor))
       // Charging a power attack slows the player down, and so does a move recovering.
-      const attack = data.basicAttack.get(entity)
+      const attack = queries.player.read(entity, "basicAttack")
       const spec = attackOf(tuning, attack.attack)
       const charge = spec.power !== null && charging(spec, attack) ? spec.power.moveSpeedMultiplier : 1
-      const air = data.airborne.get(entity) ?? null
+      const air = queries.player.read(entity, "airborne") ?? null
       // Gliding down (see `SoarSpec`), she steers as she runs, at the glide's speed.
       const gliding = air !== null && air.glide !== null && air.remaining > 0 && air.remaining <= air.glide.seconds + 1e-9
       const speed = gliding ? air.glide!.speed : rooted ? 0 : runSpeed * charge * (attack.cooldown > 0 ? attack.slowed : 1)
@@ -122,9 +122,9 @@ export const ControlPlayer = Game.System("Shooter/ControlPlayer", {
       // to where she lands, arriving on the last step of the dive (a step at landing is a step on the ground).
       const diving = air !== null && air.dive !== null && air.remaining > 0 && air.remaining <= air.dive.seconds + 1e-9
       const flying = diving ? Math.max(1, Math.ceil(air.remaining / dt - 1e-6)) * dt : 0
-      data.velocity.set(entity, air === null || gliding ? moveToward(carried, target, rate * dt) : diving ? scale(subtract(air.dive!.to, position), 1 / flying) : { x: 0, y: 0 })
+      queries.player.write(entity, "velocity", air === null || gliding ? moveToward(carried, target, rate * dt) : diving ? scale(subtract(air.dive!.to, position), 1 / flying) : { x: 0, y: 0 })
     }
 
-    data.dash.set(entity, { remaining, charges, cooldown, buffered, direction, since, perfect, from })
+    queries.player.write(entity, "dash", { remaining, charges, cooldown, buffered, direction, since, perfect, from })
   }
 })

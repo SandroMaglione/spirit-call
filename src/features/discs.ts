@@ -7,6 +7,8 @@
  * on reaching them. Hits go through the combat pipeline (`Damage`) like
  * every other blow, tested like shots (see `features/targets.ts`).
  */
+import * as Command from "@typeonce/ritmo/Command"
+import { matches } from "./matches.ts"
 import { sweepCircle } from "@typeonce/ritmo-math/Collide2"
 import { normalizeOr, scale, subtract, type Vec2 } from "@typeonce/ritmo-math/Vec2"
 import * as Ops from "@typeonce/ritmo/Ops"
@@ -40,19 +42,18 @@ export const MoveDiscs = Game.System("Shooter/MoveDiscs", {
   },
   resources: { time: Game.System.readResource(Time), tuning: Game.System.readResource(Tuning) },
   events: { damage: Game.System.writeEvent(Damage), impact: Game.System.writeEvent(Impact) },
-  commands: Game.System.commands(Game.System.despawns(Disc))
+  commands: Command.allow(Command.despawns(Disc))
 }, ({ queries, resources, events, commands }) => {
   const dt = resources.time.get().dt
   const boxes = wallBoxes(queries.walls)
-  const targets = queries.targets.each().map((target) => targetOf(target, queries.targets.data))
+  const targets = matches(queries.targets).map((target) => targetOf(target, queries.targets))
   // Who is in a state (any one, whoever set it): a disc hitting one turns toward the next (see `DiscMove.bounces`).
-  const marked = new Set<number>(queries.states.each().filter((entity) => queries.states.data.state.get(entity).current !== null).map((entity) => Game.Entity.handle(entity.id, Health)))
+  const marked = new Set<number>(matches(queries.states).filter((entity) => queries.states.read(entity, "state").current !== null).map((entity) => Game.Entity.handle(entity, Health)))
   const bounceRange = resources.tuning.get().discBounce.range
 
-  const { data } = queries.discs
-  for (const entity of queries.discs.each()) {
-    let disc = data.disc.get(entity)
-    const origin = data.position.get(entity)
+  for (const entity of matches(queries.discs)) {
+    let disc = queries.discs.read(entity, "disc")
+    const origin = queries.discs.read(entity, "position")
     const hit = [...disc.hit]
     // Where it turns after hitting an enemy in a state: toward the nearest other one in range.
     let bounce: { readonly at: Vec2; readonly toward: Vec2 } | undefined
@@ -91,12 +92,12 @@ export const MoveDiscs = Game.System("Shooter/MoveDiscs", {
         if (bounce !== undefined) {
           // Off the enemy toward the next, with the way there (and a little more) to fly.
           const toward = subtract(bounce.toward, bounce.at)
-          data.position.set(entity, bounce.at)
+          queries.discs.write(entity, "position", bounce.at)
           disc = { ...disc, direction: normalizeOr(toward, disc.direction), range: Ops.hypot(toward.x, toward.y) + disc.radius * 2, bounces: disc.bounces - 1, hit }
           break
         }
         const at = { x: origin.x + delta.x * until, y: origin.y + delta.y * until }
-        data.position.set(entity, at)
+        queries.discs.write(entity, "position", at)
         if (wall !== undefined) events.impact.emit({ at, faction: disc.faction, wall: true, shielded: false })
         const range = disc.range - travel * until
         const done = blocked || wall !== undefined || range <= 1e-6
@@ -126,13 +127,13 @@ export const MoveDiscs = Game.System("Shooter/MoveDiscs", {
         break
       }
       case "back": {
-        const thrower = queries.throwers.getHandle(disc.thrower)
+        const thrower = queries.throwers.get(disc.thrower)
         const back = disc.back + dt
         if (!thrower.ok || back > maxBackSeconds) {
           commands.despawn(entity)
           continue
         }
-        const home = queries.throwers.data.position.get(thrower.value)
+        const home = queries.throwers.read(thrower.value, "position")
         const toward = subtract(home, origin)
         const distance = Ops.hypot(toward.x, toward.y)
         const travel = disc.speed * dt
@@ -145,11 +146,11 @@ export const MoveDiscs = Game.System("Shooter/MoveDiscs", {
         const direction = normalizeOr(toward, disc.direction)
         const delta = scale(direction, travel)
         sweep(delta, 1, direction)
-        data.position.set(entity, { x: origin.x + delta.x, y: origin.y + delta.y })
+        queries.discs.write(entity, "position", { x: origin.x + delta.x, y: origin.y + delta.y })
         disc = { ...disc, back, hit }
         break
       }
     }
-    data.disc.set(entity, disc)
+    queries.discs.write(entity, "disc", disc)
   }
 })

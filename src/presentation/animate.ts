@@ -4,6 +4,7 @@
  * which moment). The simulation's timings decide; clips are stretched to
  * fit them, and everything stops with the world during hit-stop.
  */
+import { matches } from "../features/matches.ts"
 import { normalizeOr, type Vec2 } from "@typeonce/ritmo-math/Vec2"
 import type { Area } from "../physics/areas.ts"
 import { isMelee } from "../content/attacks.ts"
@@ -56,29 +57,28 @@ export const AnimateActors = Game.System("Shooter/AnimateActors", {
     node.body.face(facing)
     node.body.animate({ x: node.root.position.x, y: node.root.position.z }, facing, dt, holding)
   }
-  for (const entity of queries.player.each()) {
-    const node = services.nodes.get(entity.id)
-    if (node?.kind === "player") animate(node, queries.player.data.facing.get(entity).direction, queries.player.data.dash.get(entity).remaining > 0, herSeconds)
+  for (const entity of matches(queries.player)) {
+    const node = services.nodes.get(entity)
+    if (node?.kind === "player") animate(node, queries.player.read(entity, "facing").direction, queries.player.read(entity, "dash").remaining > 0, herSeconds)
   }
-  const { data } = queries.enemies
-  for (const entity of queries.enemies.each()) {
-    const node = services.nodes.get(entity.id)
+  for (const entity of matches(queries.enemies)) {
+    const node = services.nodes.get(entity)
     if (node?.kind !== "enemy") continue
-    const velocity = data.velocity.get(entity)
-    const area = data.attacker.get(entity).area
-    const aimed = data.phase.get(entity)._tag !== "ready" && area !== null ? areaDirection(area, data.position.get(entity)) : null
+    const velocity = queries.enemies.read(entity, "velocity")
+    const area = queries.enemies.read(entity, "attacker").area
+    const aimed = queries.enemies.read(entity, "phase")._tag !== "ready" && area !== null ? areaDirection(area, queries.enemies.read(entity, "position")) : null
     const moving = Math.hypot(velocity.x, velocity.y) > turnSpeed ? normalizeOr(velocity, node.facing) : null
-    const shield = data.shield.get(entity)?.facing ?? null
+    const shield = queries.enemies.read(entity, "shield")?.facing ?? null
     const facing = aimed ?? shield ?? moving ?? node.facing
-    const held = data.stunned.get(entity).remaining > 0
+    const held = queries.enemies.read(entity, "stunned").remaining > 0
     animate(node, facing, held, held ? 0 : seconds)
     if (shield !== null) node.body.shield?.(Math.atan2(shield.x, shield.y) - Math.atan2(facing.x, facing.y))
-    const kind = data.enemy.get(entity).kind
-    const spec = currentAttack(resources.tuning.get(), data.enemy.get(entity), data.attacker.get(entity))
+    const kind = queries.enemies.read(entity, "enemy").kind
+    const spec = currentAttack(resources.tuning.get(), queries.enemies.read(entity, "enemy"), queries.enemies.read(entity, "attacker"))
     const look = enemyLooks[kind]
     const clips = look.kind === "model" && spec !== undefined ? look.attackClips?.[spec.id] : undefined
-    const pose = enemyPose(spec, data.phase.get(entity)._tag, data.attacker.get(entity).elapsed, clips)
-    const ward = data.ward.get(entity)
+    const pose = enemyPose(spec, queries.enemies.read(entity, "phase")._tag, queries.enemies.read(entity, "attacker").elapsed, clips)
+    const ward = queries.enemies.read(entity, "ward")
     if (pose !== null) node.body.sample?.(pose.clip, pose.progress)
     else if (!held && look.kind === "model" && look.wardClip !== undefined && ward !== undefined) {
       const link = resources.tuning.get().enemies[kind].ward?.link
@@ -104,8 +104,8 @@ export const PlayMoments = Game.System("Shooter/PlayMoments", {
   services: { nodes: Game.System.service(RenderNodes) }
 }, ({ events, queries, resources, services }) => {
   const tuning = resources.tuning.get()
-  const [player] = queries.player.each()
-  const hers = player === undefined ? undefined : services.nodes.get(player.id)
+  const [player] = matches(queries.player)
+  const hers = player === undefined ? undefined : services.nodes.get(player)
   for (const action of events.action.all()) {
     if (player === undefined || hers?.kind !== "player") break
     const moments = hers.body.moments
@@ -113,7 +113,7 @@ export const PlayMoments = Game.System("Shooter/PlayMoments", {
     if (action.kind === "attack") {
       const shot = action.power ? moments.power : moments.attack?.[Math.min(action.step, moments.attack.length - 1)]
       // A melee blow lands while its hitbox is out (in its middle); a shot leaves at once.
-      const hitAt = isMelee(action.move) ? attackOf(tuning, queries.player.data.basicAttack.get(player).attack).active / 2 : 0
+      const hitAt = isMelee(action.move) ? attackOf(tuning, queries.player.read(player, "basicAttack").attack).active / 2 : 0
       if (shot !== undefined) hers.body.play(shot, action.move.recovery, hitAt)
     } else if (action.kind === "dash" && moments.dash !== undefined) {
       hers.body.play(moments.dash, tuning.dash.duration, null)
@@ -141,14 +141,13 @@ export const PlayMoments = Game.System("Shooter/PlayMoments", {
     if (clip !== undefined) node.body.play(clip, null, null)
   }
   // An enemy's windup starts: its clip over the windup.
-  const { data } = queries.enemies
-  for (const entity of queries.enemies.each()) {
-    const node = services.nodes.get(entity.id)
+  for (const entity of matches(queries.enemies)) {
+    const node = services.nodes.get(entity)
     if (node?.kind !== "enemy") continue
-    const phase = data.phase.get(entity)._tag
+    const phase = queries.enemies.read(entity, "phase")._tag
     const started = phase === "windup" && node.attackPhase !== "windup"
     node.attackPhase = phase
-    const spec = currentAttack(tuning, data.enemy.get(entity), data.attacker.get(entity))
+    const spec = currentAttack(tuning, queries.enemies.read(entity, "enemy"), queries.enemies.read(entity, "attacker"))
     const clip = node.body.moments?.windup
     if (started && spec !== undefined && clip !== undefined) node.body.play(clip, spec.windup, null)
   }

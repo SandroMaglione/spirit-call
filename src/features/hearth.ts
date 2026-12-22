@@ -8,6 +8,8 @@
  * The pyre stays where she cast it, burning what is inside again and again;
  * a share of what it deals heals the one on the field, up to a cap each time.
  */
+import * as Command from "@typeonce/ritmo/Command"
+import { matches } from "./matches.ts"
 import { normalizeOr, subtract } from "@typeonce/ritmo-math/Vec2"
 import * as Ops from "@typeonce/ritmo/Ops"
 import type { Tuning as TuningValue } from "../config/tuning.ts"
@@ -44,12 +46,12 @@ export const CastHearth = Game.System("Shooter/CastHearth", {
     pyres: Game.Query({ selection: { pyre: Game.Query.read(Pyre) } })
   },
   events: { cast: Game.System.readEvent(Cast) },
-  commands: Game.System.commands(Game.System.spawns(Position, Pyre, Hitbox, EmberRing), Game.System.despawns(Pyre))
+  commands: Command.allow(Command.spawns(Position, Pyre, Hitbox, EmberRing), Command.despawns(Pyre))
 }, ({ queries, events, commands }) => {
   for (const cast of events.cast.all()) {
     const effect = cast.effect
     if (effect.kind === "pyre") {
-      for (const entity of queries.pyres.each()) if (queries.pyres.data.pyre.get(entity).faction === cast.faction) commands.despawn(entity)
+      for (const entity of matches(queries.pyres)) if (queries.pyres.read(entity, "pyre").faction === cast.faction) commands.despawn(entity)
       const tick = castBlow(cast, { ...effect, power: effect.tickPower, knockback: 0, hitStop: 0, heavy: false })
       commands.spawnIn(RunScope, Game.Command.spawn(
         [Position, cast.from],
@@ -88,45 +90,43 @@ export const UpdateEmberRings = Game.System("Shooter/UpdateEmberRings", {
   },
   resources: { tuning: Game.System.readResource(Tuning), time: Game.System.readResource(Time) },
   events: { damage: Game.System.writeEvent(Damage), reaction: Game.System.writeEvent(Reaction) },
-  commands: Game.System.commands(Game.System.despawns(EmberRing))
+  commands: Command.allow(Command.despawns(EmberRing))
 }, ({ queries, resources, events, commands }) => {
   const tuning = resources.tuning.get()
   const dt = resources.time.get().dt
-  const { data } = queries.rings
-  const bodies = queries.bodies.data
-  for (const entity of queries.rings.each()) {
-    const ring = data.ring.get(entity)
+  for (const entity of matches(queries.rings)) {
+    const ring = queries.rings.read(entity, "ring")
     if (ring.wait > 0) {
-      data.ring.set(entity, { ...ring, wait: ring.wait - dt })
+      queries.rings.write(entity, "ring", { ...ring, wait: ring.wait - dt })
       continue
     }
     if (ring.remaining <= 0) {
       commands.despawn(entity)
       continue
     }
-    const center = data.position.get(entity)
+    const center = queries.rings.read(entity, "position")
     const { effect } = ring
     const struck = [...ring.struck]
-    for (const body of queries.bodies.each()) {
-      const hurtbox = bodies.hurtbox.get(body)
-      if (hurtbox.faction === ring.faction || bodies.health.get(body).current <= 0 || struck.includes(body.id)) continue
-      const at = bodies.position.get(body)
+    for (const body of matches(queries.bodies)) {
+      const hurtbox = queries.bodies.read(body, "hurtbox")
+      if (hurtbox.faction === ring.faction || queries.bodies.read(body, "health").current <= 0 || struck.includes(body)) continue
+      const at = queries.bodies.read(body, "position")
       const distance = Ops.hypot(at.x - center.x, at.y - center.y)
       // Kept at a distance: what is closer is spared.
       if (distance < effect.inner || distance - hurtbox.radius > effect.outer) continue
-      struck.push(body.id)
+      struck.push(body)
       const element = effect.element
       if (element !== null) {
-        const before = bodies.state.get(body).current
-        const long = longState(tuning, element, before, ring.atk, ring.charges, bodies.affinities.get(body)[element], effect.seconds)
+        const before = queries.bodies.read(body, "state").current
+        const long = longState(tuning, element, before, ring.atk, ring.charges, queries.bodies.read(body, "affinities")[element], effect.seconds)
         if (long !== null) {
-          bodies.state.set(body, { current: long })
+          queries.bodies.write(body, "state", { current: long })
           if (before === null) events.reaction.emit({ at, kind: "apply", state: long.id, faction: ring.faction })
         }
       }
-      events.damage.emit({ target: Game.Entity.handle(body.id, Health), faction: ring.faction, direction: normalizeOr(subtract(at, center), { x: 1, y: 0 }), blow: ring.blow })
+      events.damage.emit({ target: Game.Entity.handle(body, Health), faction: ring.faction, direction: normalizeOr(subtract(at, center), { x: 1, y: 0 }), blow: ring.blow })
     }
-    data.ring.set(entity, { ...ring, remaining: ring.remaining - dt, struck })
+    queries.rings.write(entity, "ring", { ...ring, remaining: ring.remaining - dt, struck })
   }
 })
 
@@ -144,32 +144,30 @@ export const UpdatePyres = Game.System("Shooter/UpdatePyres", {
   },
   resources: { time: Game.System.readResource(Time) },
   events: { damage: Game.System.writeEvent(Damage) },
-  commands: Game.System.commands(Game.System.despawns(Pyre))
+  commands: Command.allow(Command.despawns(Pyre))
 }, ({ queries, resources, events, commands }) => {
   const dt = resources.time.get().dt
-  const { data } = queries.pyres
-  const bodies = queries.bodies.data
-  for (const entity of queries.pyres.each()) {
-    const pyre = data.pyre.get(entity)
+  for (const entity of matches(queries.pyres)) {
+    const pyre = queries.pyres.read(entity, "pyre")
     const remaining = pyre.remaining - dt
     if (remaining <= 0) {
       commands.despawn(entity)
       continue
     }
-    const center = data.position.get(entity)
+    const center = queries.pyres.read(entity, "position")
     let next = pyre.next - dt
     if (next <= 0) {
       next += pyre.effect.tick
-      for (const body of queries.bodies.each()) {
-        const hurtbox = bodies.hurtbox.get(body)
-        if (hurtbox.faction === pyre.faction || bodies.health.get(body).current <= 0) continue
-        if ((bodies.invulnerable.get(body)?.remaining ?? 0) > 0) continue
-        const at = bodies.position.get(body)
+      for (const body of matches(queries.bodies)) {
+        const hurtbox = queries.bodies.read(body, "hurtbox")
+        if (hurtbox.faction === pyre.faction || queries.bodies.read(body, "health").current <= 0) continue
+        if ((queries.bodies.read(body, "invulnerable")?.remaining ?? 0) > 0) continue
+        const at = queries.bodies.read(body, "position")
         if (Ops.hypot(at.x - center.x, at.y - center.y) > pyre.effect.radius + hurtbox.radius) continue
-        events.damage.emit({ target: Game.Entity.handle(body.id, Health), faction: pyre.faction, direction: normalizeOr(subtract(at, center), { x: 1, y: 0 }), blow: pyre.tick })
+        events.damage.emit({ target: Game.Entity.handle(body, Health), faction: pyre.faction, direction: normalizeOr(subtract(at, center), { x: 1, y: 0 }), blow: pyre.tick })
       }
     }
-    data.pyre.set(entity, { ...pyre, remaining, next })
+    queries.pyres.write(entity, "pyre", { ...pyre, remaining, next })
   }
 })
 
@@ -188,9 +186,9 @@ export const DrainFromPyres = Game.System("Shooter/DrainFromPyres", {
   events: { hit: Game.System.readEvent(Hit), heal: Game.System.writeEvent(Heal) }
 }, ({ queries, resources, events }) => {
   const tuning = resources.tuning.get()
-  const [field] = queries.field.each()
+  const [field] = matches(queries.field)
   if (field === undefined) return
-  const health = queries.field.data.health.get(field)
+  const health = queries.field.read(field, "health")
   // By skill: each up to its own cap.
   const gains = new Map<string, { gained: number; most: number }>()
   for (const hit of events.hit.all()) {
@@ -205,6 +203,6 @@ export const DrainFromPyres = Game.System("Shooter/DrainFromPyres", {
   const gained = [...gains.values()].reduce((sum, { gained, most }) => sum + Math.min(gained, most), 0)
   if (gained <= 0 || health.current <= 0 || health.current >= health.max) return
   const amount = Math.min(health.max - health.current, gained)
-  queries.field.data.health.set(field, { current: health.current + amount, max: health.max })
-  events.heal.emit({ at: queries.field.data.position.get(field), amount })
+  queries.field.write(field, "health", { current: health.current + amount, max: health.max })
+  events.heal.emit({ at: queries.field.read(field, "position"), amount })
 })

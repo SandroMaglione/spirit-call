@@ -5,6 +5,9 @@
  * while, fighting its old side with its own attacks, and they it, until the
  * chain snaps, striking it and leaving it stunned (never a champion).
  */
+import * as Command from "@typeonce/ritmo/Command"
+import * as Inspector from "@typeonce/ritmo/Inspector"
+import { matches } from "../src/features/matches.ts"
 import { describe, expect, it } from "vitest"
 import type { Vec2 } from "@typeonce/ritmo-math/Vec2"
 
@@ -19,7 +22,7 @@ const bond = defaultTuning.skills.floodgate.effect
 const press = (slot: "special" | "ultimate", frame: number) => ({ frame, press: [slot], release: [slot] })
 
 const FillEnergy = Game.System("Test/FillEnergy", { queries: { player: Game.Query({ selection: { energy: Game.Query.write(Energy) }, with: [Player] }) } }, ({ queries }) => {
-  for (const entity of queries.player.each()) queries.player.data.energy.set(entity, { current: defaultTuning.energy.max })
+  for (const entity of matches(queries.player)) queries.player.write(entity, "energy", { current: defaultTuning.energy.max })
 })
 
 const World = Game.Inspector("Test/Tidewarden", {
@@ -29,30 +32,29 @@ const World = Game.Inspector("Test/Tidewarden", {
     })
   }
 }, ({ queries }) => {
-  const { data } = queries.enemies
-  return queries.enemies.each().map((entity) => ({
-    kind: data.enemy.get(entity).kind,
-    offset: { x: data.position.get(entity).x - center.x, y: data.position.get(entity).y - center.y },
-    state: data.state.get(entity).current?.id ?? null,
-    health: data.health.get(entity),
-    faction: data.hurtbox.get(entity).faction,
-    stunned: data.stunned.get(entity).remaining,
-    champion: data.enemy.get(entity).champion,
-    turned: data.turned.has(entity)
+  return matches(queries.enemies).map((entity) => ({
+    kind: queries.enemies.read(entity, "enemy").kind,
+    offset: { x: queries.enemies.read(entity, "position").x - center.x, y: queries.enemies.read(entity, "position").y - center.y },
+    state: queries.enemies.read(entity, "state").current?.id ?? null,
+    health: queries.enemies.read(entity, "health"),
+    faction: queries.enemies.read(entity, "hurtbox").faction,
+    stunned: queries.enemies.read(entity, "stunned").remaining,
+    champion: queries.enemies.read(entity, "enemy").champion,
+    turned: queries.enemies.read(entity, "turned") !== undefined
   }))
 })
 
 /** A run with Tidewarden alone, enemies of `kinds` at `offsets` from her, and her energy full. */
 const field = (enemies: ReadonlyArray<{ readonly kind: EnemyKind; readonly at: Vec2; readonly champion?: boolean }>, keys: ReadonlyArray<ReturnType<typeof press>>) => {
   const run = start({ build: { character: "tidewarden" }, keys, pointer: [{ frame: 0, move: cursorAt({ x: 200, y: 0 }) }] })
-  const Spawn = Game.System("Test/SpawnEnemies", { commands: Game.System.commands(Game.System.spawns(Enemy, ...EnemyOptionalParts)) }, ({ commands }) => {
+  const Spawn = Game.System("Test/SpawnEnemies", { commands: Command.allow(Command.spawns(Enemy, ...EnemyOptionalParts)) }, ({ commands }) => {
     for (const { kind, at, champion } of enemies) {
       commands.spawnIn(RunScope, makeEnemy(defaultTuning, kind, { x: center.x + at.x, y: center.y + at.y }, 1, 1, champion === true ? "water" : null, champion === true))
     }
   })
   expectOk(run.runtime.tick(Game.Schedule(ClearEnemies, Game.Schedule.applyDeferred(), Spawn, Game.Schedule.applyDeferred())))
   expectOk(run.runtime.tick(Game.Schedule(FillEnergy)))
-  return { ...run, world: () => run.runtime.inspect(World) }
+  return { ...run, world: () => Inspector.run(run.runtime, World) }
 }
 
 describe("Tidewarden's Tide Dome", () => {

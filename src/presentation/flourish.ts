@@ -18,6 +18,7 @@
  *   element, rings, and a long shake; and its shockwaves throwing up dust
  *   along their rings as they run out.
  */
+import { matches } from "../features/matches.ts"
 import { normalizeOr, type Vec2 } from "@typeonce/ritmo-math/Vec2"
 import { projection, view } from "../config/view.ts"
 import { toScreen } from "../math/iso.ts"
@@ -108,7 +109,7 @@ export const ShowUltimateMoments = Game.System("Shooter/ShowUltimateMoments", {
     services.sounds.play("ultimateCall")
   }
   const moment = resources.moment.get()
-  const [player] = queries.player.each()
+  const [player] = matches(queries.player)
   if (moment.cast !== null && moment.seconds > 0) {
     // Pushed in quickly, then held until it goes off.
     const build = 1 - moment.remaining / moment.seconds
@@ -118,7 +119,7 @@ export const ShowUltimateMoments = Game.System("Shooter/ShowUltimateMoments", {
     // Her element's light drawn in toward her from all around.
     if (player !== undefined && moment.character !== null) {
       const color = view.elements[tuning.characters[moment.character].element]
-      const body = screenAt(queries.player.data.position.get(player), bodyLift())
+      const body = screenAt(queries.player.read(player, "position"), bodyLift())
       const count = Math.floor(spec.gather * seconds + Math.random())
       for (let index = 0; index < count; index++) {
         const angle = Math.random() * Math.PI * 2
@@ -168,12 +169,11 @@ export const ShowAirborne = Game.System("Shooter/ShowAirborne", {
   const host = services.host
   const fx = host.fx
   const seconds = services.clock.frameSeconds
-  const [player] = queries.player.each()
-  const { data } = queries.player
+  const [player] = matches(queries.player)
   // Swordsman's wind wraps her in the 3D scene (ShowSwordsmanWind).
-  const airborne = player === undefined ? undefined : data.airborne.get(player)
-  if (player !== undefined && data.member.get(player).character !== "swordsman" && airborne !== undefined) {
-    const at = data.position.get(player)
+  const airborne = player === undefined ? undefined : queries.player.read(player, "airborne")
+  if (player !== undefined && queries.player.read(player, "member").character !== "swordsman" && airborne !== undefined) {
+    const at = queries.player.read(player, "position")
     const lift = airborneLift(airborne)
     if (airborne.kind === "plunge" && diving(airborne)) {
       // Diving: her element (wind for the Gust, water for the Tidefall) streaming off her, back along where she came from.
@@ -216,7 +216,7 @@ export const ShowAirborne = Game.System("Shooter/ShowAirborne", {
         if (soar.phase === "rise" && Math.random() < seconds * 12) fx.ring(screenAt(at), (40 + 60 * soar.rising) * projection.zoom, wind, 0.25)
       } else {
         // Gliding down: wind streaming off her, back along where she glides.
-        const velocity = data.velocity.get(player)
+        const velocity = queries.player.read(player, "velocity")
         const back = normalizeOr(toScreen(projection, { x: -velocity.x, y: -velocity.y }), { x: 0, y: -1 })
         const count = Math.floor(200 * seconds + Math.random())
         for (let index = 0; index < count; index++) {
@@ -247,8 +247,8 @@ export const ShowAirborne = Game.System("Shooter/ShowAirborne", {
     host.feedback.punch = Math.max(host.feedback.punch, 0.8)
   }
   // A volley's shells trail smoke on their way up and over.
-  for (const entity of queries.lobbed.each()) {
-    const lobbed = queries.lobbed.data.lobbed.get(entity)
+  for (const entity of matches(queries.lobbed)) {
+    const lobbed = queries.lobbed.read(entity, "lobbed")
     if (lobbed.faction !== "player" || lobbed.elapsed < 0 || lobbed.elapsed >= lobbed.effect.flightTime || Math.random() > seconds * 40) continue
     const flight = lobbed.elapsed / lobbed.effect.flightTime
     const ground = { x: lobbed.from.x + (lobbed.to.x - lobbed.from.x) * flight, y: lobbed.from.y + (lobbed.to.y - lobbed.from.y) * flight }
@@ -282,9 +282,8 @@ export const ShowChampions = Game.System("Shooter/ShowChampions", {
   }
   // A shockwave on its way out: dust thrown up along its ring.
   const seconds = services.clock.frameSeconds
-  const { data } = queries.hitboxes
-  for (const entity of queries.hitboxes.each()) {
-    const hitbox = data.hitbox.get(entity)
+  for (const entity of matches(queries.hitboxes)) {
+    const hitbox = queries.hitboxes.read(entity, "hitbox")
     if (hitbox.grows === undefined || hitbox.area.kind !== "ring" || hitbox.area.radius <= 0) continue
     const area = hitbox.area
     const count = Math.floor(area.radius * spec.dust * seconds + Math.random())

@@ -11,6 +11,7 @@
  * after another make a chain (`DodgeChain`): the slow and the energy grow
  * with it, up to its last step.
  */
+import { matches } from "./matches.ts"
 import { Dash, DodgeChain, Dodged, Energy, Enemy, Game, Health, Invulnerable, Member, Passives, PerfectDodged, Player, Poise, Position, SlowMotion, Time, Tuning, BasicAttack } from "../schema.ts"
 import { dashOf, traitsIn } from "./build.ts"
 import { poiseOf } from "./poise.ts"
@@ -46,21 +47,20 @@ export const PerfectDodge = Game.System("Shooter/PerfectDodge", {
   resources.chain.set(chain)
   const dodges = events.dodged.all()
   if (dodges.length === 0) return
-  const { data } = queries.player
-  for (const entity of queries.player.each()) {
-    const dash = data.dash.get(entity)
+  for (const entity of matches(queries.player)) {
+    const dash = queries.player.read(entity, "dash")
     if (dash.perfect) continue
     const dodged = dodges.find((dodge) => {
-      if (dodge.target !== Game.Entity.handle(entity.id, Health)) return false
-      const attacker = dodge.attacker === null ? undefined : queries.dodgeAttackers.getHandle(dodge.attacker)
-      return dash.since !== null && dash.since <= dodgeWindowOf(tuning, attacker?.ok === true ? queries.dodgeAttackers.data.enemy.get(attacker.value) : undefined)
+      if (dodge.target !== Game.Entity.handle(entity, Health)) return false
+      const attacker = dodge.attacker === null ? undefined : queries.dodgeAttackers.get(dodge.attacker)
+      return dash.since !== null && dash.since <= dodgeWindowOf(tuning, attacker?.ok === true ? queries.dodgeAttackers.read(attacker.value, "enemy") : undefined)
     })
     if (dodged === undefined) continue
     // Dashes back (whole charges; all of them back stops the wait for the next).
-    const traits = traitsIn(data.passives.get(entity))
-    const most = dashOf(tuning, data.member.get(entity).character, traits).charges
+    const traits = traitsIn(queries.player.read(entity, "passives"))
+    const most = dashOf(tuning, queries.player.read(entity, "member").character, traits).charges
     const charges = Math.min(most, dash.charges + rules.dashRefund)
-    data.dash.set(entity, { ...dash, perfect: true, charges, cooldown: charges >= most ? 0 : dash.cooldown })
+    queries.player.write(entity, "dash", { ...dash, perfect: true, charges, cooldown: charges >= most ? 0 : dash.cooldown })
     // The chain's next step (or a new chain): the slow and the energy grow with it.
     const steps = rules.chain.slow.length
     const count = Math.min(Math.max(1, steps), (chain.remaining > 0 ? chain.count : 0) + 1)
@@ -68,16 +68,15 @@ export const PerfectDodge = Game.System("Shooter/PerfectDodge", {
     const slow = rules.slowSeconds * (rules.chain.slow[count - 1] ?? 1)
     const energy = rules.energy * (rules.chain.energy[count - 1] ?? 1) * traits.energy
     if (slow > 0) resources.slowMotion.set({ remaining: slow, scale: rules.slowScale, dodge: true })
-    if (energy > 0) data.energy.update(entity, ({ current }) => ({ current: Math.min(tuning.energy.max, current + energy) }))
-    if (rules.reload) data.basicAttack.update(entity, (attack) => ({ ...attack, spent: 0, reloading: 0 }))
-    data.invulnerable.update(entity, ({ remaining }) => ({ remaining: remaining + rules.invulnerability }))
+    if (energy > 0) queries.player.update(entity, "energy", ({ current }) => ({ current: Math.min(tuning.energy.max, current + energy) }))
+    if (rules.reload) queries.player.update(entity, "basicAttack", (attack) => ({ ...attack, spent: 0, reloading: 0 }))
+    queries.player.update(entity, "invulnerable", ({ remaining }) => ({ remaining: remaining + rules.invulnerability }))
     // The attacker's break bar fills (it breaks right after, see `BuildPoise`, if that fills it).
-    const attacker = dodged.attacker === null ? undefined : queries.attackers.getHandle(dodged.attacker)
-    const foes = queries.attackers.data
-    if (attacker?.ok === true && foes.poise.get(attacker.value).broken <= 0) {
-      const bar = poiseOf(tuning, foes.enemy.get(attacker.value).kind, foes.health.get(attacker.value).max, foes.enemy.get(attacker.value).champion)
-      foes.poise.update(attacker.value, (poise) => ({ ...poise, current: Math.min(bar, poise.current + bar * rules.breakFill), quiet: 0 }))
+    const attacker = dodged.attacker === null ? undefined : queries.attackers.get(dodged.attacker)
+    if (attacker?.ok === true && queries.attackers.read(attacker.value, "poise").broken <= 0) {
+      const bar = poiseOf(tuning, queries.attackers.read(attacker.value, "enemy").kind, queries.attackers.read(attacker.value, "health").max, queries.attackers.read(attacker.value, "enemy").champion)
+      queries.attackers.update(attacker.value, "poise", (poise) => ({ ...poise, current: Math.min(bar, poise.current + bar * rules.breakFill), quiet: 0 }))
     }
-    events.perfect.emit({ at: data.position.get(entity), chain: count })
+    events.perfect.emit({ at: queries.player.read(entity, "position"), chain: count })
   }
 })

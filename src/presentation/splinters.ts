@@ -8,6 +8,7 @@
  * grit falling off her meanwhile; the Rockburst smashed into the floor at
  * her feet as its splinters fly.
  */
+import { matches } from "../features/matches.ts"
 import { Vector3 } from "three"
 import { lerp, type Vec2 } from "@typeonce/ritmo-math/Vec2"
 
@@ -55,15 +56,15 @@ export const ShowSplinters = Game.System("Shooter/ShowSplinters", {
   const fx = host.fx
   // Every splinter's shard, where it is this frame.
   const shards: Array<{ x: number; y: number; z: number; along: Vector3; roll: number; size: number }> = []
-  for (const entity of queries.lobbed.each()) {
-    const lobbed = queries.lobbed.data.lobbed.get(entity)
+  for (const entity of matches(queries.lobbed)) {
+    const lobbed = queries.lobbed.read(entity, "lobbed")
     if (lobbed.splinter !== true) continue
     const elapsed = lobbed.elapsed + services.clock.alpha * engine.step.dt
     const t = Math.min(1, Math.max(0, elapsed / lobbed.effect.flightTime))
     const dx = lobbed.to.x - lobbed.from.x
     const dz = lobbed.to.y - lobbed.from.y
     const length = Math.hypot(dx, dz) || 1
-    const seed = entity.id * 1.618
+    const seed = entity * 1.618
     if (t < 1) {
       // In flight: along its arc, end over end.
       const height = flight.from * (1 - t) + 4 * flight.arc * t * (1 - t)
@@ -115,9 +116,8 @@ export const ShowSplinters = Game.System("Shooter/ShowSplinters", {
     fx.ring(at(cast.from), z(60), view.stone.glow, 0.3)
   }
   // Meanwhile: grit falling off her, now and then a glint.
-  const { data } = queries.quarrying
-  for (const entity of queries.quarrying.each()) {
-    const where = lerp(data.previous.get(entity), data.position.get(entity), services.clock.alpha)
+  for (const entity of matches(queries.quarrying)) {
+    const where = lerp(queries.quarrying.read(entity, "previous"), queries.quarrying.read(entity, "position"), services.clock.alpha)
     if (Math.random() < 0.35) {
       const body = at(where, 18 + Math.random() * 20)
       fx.mote({ x: body.x + (Math.random() - 0.5) * z(24), y: body.y }, (Math.random() - 0.5) * 40, -60, { color: Math.random() < 0.3 ? view.stone.glow : view.stone.middle, size: 2.5 + Math.random() * 2, life: 0.5, gravity: 500 })

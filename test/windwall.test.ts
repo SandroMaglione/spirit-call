@@ -4,6 +4,9 @@
  * every enemy around lifted, harmless, then dropped. And barriers (no
  * shipped skill raises one now, but the rule stands).
  */
+import * as Command from "@typeonce/ritmo/Command"
+import * as Inspector from "@typeonce/ritmo/Inspector"
+import { matches } from "../src/features/matches.ts"
 import { describe, expect, it } from "vitest"
 import type { Vec2 } from "@typeonce/ritmo-math/Vec2"
 
@@ -24,7 +27,7 @@ const tuning = tuningWith({ enemies: { dummy: { hp: 100_000 } } })
 const press = (slot: "special" | "ultimate", frame: number) => ({ frame, press: [slot], release: [slot] })
 
 const FillEnergy = Game.System("Test/FillEnergy", { queries: { player: Game.Query({ selection: { energy: Game.Query.write(Energy) }, with: [Player] }) } }, ({ queries }) => {
-  for (const entity of queries.player.each()) queries.player.data.energy.set(entity, { current: defaultTuning.energy.max })
+  for (const entity of matches(queries.player)) queries.player.write(entity, "energy", { current: defaultTuning.energy.max })
 })
 
 const World = Game.Inspector("Test/Windwall", {
@@ -34,13 +37,13 @@ const World = Game.Inspector("Test/Windwall", {
     shots: Game.Query({ selection: { projectile: Game.Query.read(Projectile) } })
   }
 }, ({ queries }) => ({
-  health: queries.player.data.health.get(queries.player.each()[0]!).current,
-  enemies: queries.enemies.each().map((entity) => ({ offset: { x: queries.enemies.data.position.get(entity).x - center.x, y: queries.enemies.data.position.get(entity).y - center.y }, hurt: queries.enemies.data.health.get(entity).current < queries.enemies.data.health.get(entity).max, lifted: queries.enemies.data.lifted.has(entity), stunned: queries.enemies.data.stunned.get(entity).remaining > 0 })),
-  shots: queries.shots.each().length
+  health: queries.player.read(matches(queries.player)[0]!, "health").current,
+  enemies: matches(queries.enemies).map((entity) => ({ offset: { x: queries.enemies.read(entity, "position").x - center.x, y: queries.enemies.read(entity, "position").y - center.y }, hurt: queries.enemies.read(entity, "health").current < queries.enemies.read(entity, "health").max, lifted: queries.enemies.read(entity, "lifted") !== undefined, stunned: queries.enemies.read(entity, "stunned").remaining > 0 })),
+  shots: queries.shots.count()
 }))
 
 /** An enemy shot from `from` (an offset from her) flying at her. */
-const Shoot = (from: Vec2, speed = 600) => Game.System("Test/Shoot", { commands: Game.System.commands(Game.System.spawns(Projectile)) }, ({ commands }) => {
+const Shoot = (from: Vec2, speed = 600) => Game.System("Test/Shoot", { commands: Command.allow(Command.spawns(Projectile)) }, ({ commands }) => {
   const length = Math.hypot(from.x, from.y)
   const shot = { faction: "enemy" as const, style: "bolt" as const, radius: 7, blow: blow({ damage: 10, knockback: 0 }), range: 2000, pierce: 0, hit: [] }
   commands.spawnIn(RunScope, makeProjectile({ x: center.x + from.x, y: center.y + from.y }, { x: (-from.x / length) * speed, y: (-from.y / length) * speed }, shot))
@@ -50,7 +53,7 @@ const arena = (dummies: ReadonlyArray<Vec2>, keys: NonNullable<StartOptions["key
   const run = start({ tuning, kits: "shipped", build: { character: "windwall" }, pointer: [{ frame: 0, move: cursorAt({ x: 300, y: 0 }) }], keys })
   expectOk(run.runtime.tick(placeDummies(dummies, tuning)))
   expectOk(run.runtime.tick(Game.Schedule(FillEnergy)))
-  return { ...run, world: () => run.runtime.inspect(World) }
+  return { ...run, world: () => Inspector.run(run.runtime, World) }
 }
 
 describe("barriers", () => {
@@ -105,7 +108,7 @@ describe("Windwall's Sky Lift", () => {
 
   it("never lifts a champion: skills do not take the fight's own out of it", () => {
     const run = arena([], [press("ultimate", 1)])
-    const Champion = Game.System("Test/Champion", { commands: Game.System.commands(Game.System.spawns(Enemy, ...EnemyOptionalParts)) }, ({ commands }) => {
+    const Champion = Game.System("Test/Champion", { commands: Command.allow(Command.spawns(Enemy, ...EnemyOptionalParts)) }, ({ commands }) => {
       commands.spawnIn(RunScope, makeEnemy(tuning, "brute", { x: center.x + 120, y: center.y }, 1, 1, "water", true))
       commands.spawnIn(RunScope, makeEnemy(tuning, "chaser", { x: center.x - 120, y: center.y }, 1, 1))
     })
@@ -124,7 +127,7 @@ describe("Windwall's Sky Lift", () => {
     expect(far!.lifted).toBe(false)
     expect(near!.hurt).toBe(false)
     // Out of the fight while up: a shot passes it by.
-    const TeamShot = Game.System("Test/TeamShot", { commands: Game.System.commands(Game.System.spawns(Projectile)) }, ({ commands }) => {
+    const TeamShot = Game.System("Test/TeamShot", { commands: Command.allow(Command.spawns(Projectile)) }, ({ commands }) => {
       commands.spawnIn(RunScope, makeProjectile({ x: center.x + 30, y: center.y }, { x: 600, y: 0 }, { faction: "player", style: "bolt", radius: 7, blow: blow({ damage: 10, knockback: 0 }), range: 250, pierce: 0, hit: [] }))
     })
     expectOk(run.runtime.tick(Game.Schedule(TeamShot)))

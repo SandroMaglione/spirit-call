@@ -5,6 +5,7 @@
  * to do it on this device (a button on touch, a key on a keyboard). A step
  * done chimes, and the next one's words take its place.
  */
+import { matches } from "../features/matches.ts"
 import { CanvasTexture, LinearFilter, Mesh, MeshBasicMaterial, PlaneGeometry, SRGBColorSpace } from "three"
 import { normalizeOr, type Vec2 } from "@typeonce/ritmo-math/Vec2"
 
@@ -95,7 +96,7 @@ export const ShowTutorial = Game.System("Shooter/ShowTutorial", {
   const state = host.feedback.tutorial
   const tuning = resources.tuning.get()
   const objective = tuning.challenges[resources.challenge.get()].objective
-  const [player] = queries.player.each()
+  const [player] = matches(queries.player)
   if (machines.flow.get()._tag !== "Playing" || objective.kind !== "tutorial" || player === undefined) {
     if (state.words !== null) state.words.mesh.visible = false
     state.step = -1
@@ -108,7 +109,7 @@ export const ShowTutorial = Game.System("Shooter/ShowTutorial", {
   const words = state.words
   words.mesh.visible = true
   const { step: index, count } = resources.tutorial.get()
-  const at = queries.player.data.position.get(player)
+  const at = queries.player.read(player, "position")
   // A step done chimes (not the first one showing).
   if (index !== state.step) {
     if (state.step >= 0 && index > state.step) services.sounds.play("uiSuccess")
@@ -144,8 +145,8 @@ export const ShowTutorial = Game.System("Shooter/ShowTutorial", {
     case "special":
     case "ultimate":
     case "perfectDodge": {
-      const [dummy] = queries.enemies.each()
-      const spot = dummy === undefined ? at : queries.enemies.data.position.get(dummy)
+      const [dummy] = matches(queries.enemies)
+      const spot = dummy === undefined ? at : queries.enemies.read(dummy, "position")
       place(spot, 130)
     }
   }

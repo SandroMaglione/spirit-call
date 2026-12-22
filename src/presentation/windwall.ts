@@ -8,6 +8,7 @@
  *   takes rises with her, a little whirl under each, and stays up, bobbing,
  *   after she comes down; then drops, dust thrown up where it lands.
  */
+import { matches } from "../features/matches.ts"
 import { lerp, type Vec2 } from "@typeonce/ritmo-math/Vec2"
 import { projection, view } from "../config/view.ts"
 import { toScreen, worldHeight } from "../math/iso.ts"
@@ -59,8 +60,8 @@ export const ShowWindwall = Game.System("Shooter/ShowWindwall", {
   const fx = host.fx
   const g = host.overlay
   const now = performance.now() / 1000
-  const [player] = queries.player.each()
-  const her = player === undefined ? null : lerp(queries.player.data.previous.get(player), queries.player.data.position.get(player), services.clock.alpha)
+  const [player] = matches(queries.player)
+  const her = player === undefined ? null : lerp(queries.player.read(player, "previous"), queries.player.read(player, "position"), services.clock.alpha)
 
   // The Wind Mantle: a current running round the one on the field.
   const mantle = resources.mantle.get()
@@ -132,18 +133,17 @@ export const ShowWindwall = Game.System("Shooter/ShowWindwall", {
   }
 
   const shown = new Set<number>()
-  const { data } = queries.lifted
-  for (const entity of queries.lifted.each()) {
-    const lift = data.lifted.get(entity)
-    const where = lerp(data.previous.get(entity), data.position.get(entity), services.clock.alpha)
-    shown.add(entity.id)
-    liftedSeen.set(entity.id, { entity: entity.id, at: where })
+  for (const entity of matches(queries.lifted)) {
+    const lift = queries.lifted.read(entity, "lifted")
+    const where = lerp(queries.lifted.read(entity, "previous"), queries.lifted.read(entity, "position"), services.clock.alpha)
+    shown.add(entity)
+    liftedSeen.set(entity, { entity, at: where })
     const height = liftHeight(lift.seconds - lift.remaining, lift.seconds, lift.rise, now)
-    const node = services.nodes.get(entity.id)
+    const node = services.nodes.get(entity)
     if (node?.kind === "enemy") node.pivot.position.y = worldHeight(projection, height)
     // A little whirl under it, holding it up.
     const under = at(where, height * 0.45)
-    const spin = now * 7 + entity.id
+    const spin = now * 7 + entity
     for (let arc = 0; arc < 3; arc++) {
       const a = spin + (arc / 3) * Math.PI * 2
       const r = z(16)

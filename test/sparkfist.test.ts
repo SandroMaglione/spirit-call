@@ -1,3 +1,5 @@
+import * as Inspector from "@typeonce/ritmo/Inspector"
+import { matches } from "../src/features/matches.ts"
 import { describe, expect, it } from "vitest"
 
 import { defaultTuning, tuningWith } from "../src/config/tuning.ts"
@@ -15,30 +17,29 @@ const World = Game.Inspector("Test/Sparkfist", {
     player: Game.Query({ selection: { position: Game.Query.read(Position) }, with: [Player] })
   }
 }, ({ queries }) => ({
-  enemies: queries.enemies.each().map((entity) => {
-    const { data } = queries.enemies
-    return { at: data.position.get(entity), hurt: data.health.get(entity).current < data.health.get(entity).max, state: data.state.get(entity).current?.id ?? null }
+  enemies: matches(queries.enemies).map((entity) => {
+    return { at: queries.enemies.read(entity, "position"), hurt: queries.enemies.read(entity, "health").current < queries.enemies.read(entity, "health").max, state: queries.enemies.read(entity, "state").current?.id ?? null }
   }),
-  player: queries.player.data.position.get(queries.player.each()[0]!)
+  player: queries.player.read(matches(queries.player)[0]!, "position")
 }))
 
 /** Whether the one on the field is overcharged. */
 const Surge = Game.Inspector("Test/Surge", { queries: { player: Game.Query({ selection: { overcharged: Game.Query.optional(Overcharged) }, with: [Player] }) } }, ({ queries }) =>
-  queries.player.data.overcharged.has(queries.player.each()[0]!))
+  queries.player.read(matches(queries.player)[0]!, "overcharged") !== undefined)
 
 /** The one on the field's dash: charges ready, and the time until the next comes back. */
 const Dashes = Game.Inspector("Test/Dashes", { queries: { player: Game.Query({ selection: { dash: Game.Query.read(Dash) }, with: [Player] }) } }, ({ queries }) =>
-  queries.player.data.dash.get(queries.player.each()[0]!))
+  queries.player.read(matches(queries.player)[0]!, "dash"))
 
 const FillEnergy = Game.System("Test/FillEnergy", { queries: { player: Game.Query({ selection: { energy: Game.Query.write(Energy) }, with: [Player] }) } }, ({ queries }) => {
-  for (const entity of queries.player.each()) queries.player.data.energy.set(entity, { current: defaultTuning.energy.max })
+  for (const entity of matches(queries.player)) queries.player.write(entity, "energy", { current: defaultTuning.energy.max })
 })
 
 const arena = (dummies: ReadonlyArray<{ x: number; y: number }>, slot: "special" | "ultimate") => {
   const run = start({ tuning: sturdy, kits: "shipped", build: sparkfist, pointer: [{ frame: 0, move: cursorAt({ x: 300, y: 0 }) }], keys: [{ frame: 2, press: [slot], release: [slot] }] })
   expectOk(run.runtime.tick(placeDummies(dummies, sturdy)))
   expectOk(run.runtime.tick(Game.Schedule(FillEnergy)))
-  return { ...run, world: () => run.runtime.inspect(World) }
+  return { ...run, world: () => Inspector.run(run.runtime, World) }
 }
 
 describe("Sparkfist's kit", () => {
@@ -66,16 +67,16 @@ describe("Sparkfist's kit", () => {
     expectOk(run.runtime.tick(placeDummies([along(50), along(110), { x: -200, y: -200 }], quiet)))
     expectOk(run.runtime.tick(Game.Schedule(FillEnergy)))
     run.step(after)
-    expect(run.runtime.inspect(Surge)).toBe(true)
+    expect(Inspector.run(run.runtime, Surge)).toBe(true)
     run.step(steps(0.6))
-    const [near, far, aside] = run.runtime.inspect(World).enemies
+    const [near, far, aside] = Inspector.run(run.runtime, World).enemies
     expect(near!.hurt && far!.hurt).toBe(true)
     expect(near!.state).toBe("charged")
     expect(aside!.hurt).toBe(false)
     // The dash spent is back within a moment.
-    expect(run.runtime.inspect(Dashes).cooldown).toBeLessThanOrEqual(overcharge.kind === "overcharge" ? overcharge.dash : 0)
+    expect(Inspector.run(run.runtime, Dashes).cooldown).toBeLessThanOrEqual(overcharge.kind === "overcharge" ? overcharge.dash : 0)
     // Long after, it is over.
     run.step(steps(overcharge.kind === "overcharge" ? overcharge.seconds : 0))
-    expect(run.runtime.inspect(Surge)).toBe(false)
+    expect(Inspector.run(run.runtime, Surge)).toBe(false)
   })
 })

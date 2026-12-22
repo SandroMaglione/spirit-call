@@ -3,6 +3,9 @@
  * (never past a pillar or the arena's edge), and the Cyclone carries her up
  * over its whirl, to glide down where she steers.
  */
+import * as Command from "@typeonce/ritmo/Command"
+import * as Inspector from "@typeonce/ritmo/Inspector"
+import { matches } from "../src/features/matches.ts"
 import { describe, expect, it } from "vitest"
 import { around, overlapsCircle, type Box2 } from "@typeonce/ritmo-math/Box2"
 import { normalizeOr, type Vec2 } from "@typeonce/ritmo-math/Vec2"
@@ -21,24 +24,23 @@ const World = Game.Inspector("Test/WindKit", {
     vortices: Game.Query({ selection: { vortex: Game.Query.read(Vortex) } })
   }
 }, ({ queries }) => {
-  const player = queries.player.each()[0]!
-  const { data } = queries.player
-  return { at: data.position.get(player), airborne: data.airborne.has(player), vortices: queries.vortices.each().map((vortex) => queries.vortices.data.vortex.get(vortex).center) }
+  const player = matches(queries.player)[0]!
+  return { at: queries.player.read(player, "position"), airborne: queries.player.read(player, "airborne") !== undefined, vortices: matches(queries.vortices).map((vortex) => queries.vortices.read(vortex, "vortex").center) }
 })
 
 const FillEnergy = Game.System("Test/FillEnergy", { queries: { player: Game.Query({ selection: { energy: Game.Query.write(Energy) }, with: [Player] }) } }, ({ queries }) => {
-  for (const entity of queries.player.each()) queries.player.data.energy.set(entity, { current: defaultTuning.energy.max })
+  for (const entity of matches(queries.player)) queries.player.write(entity, "energy", { current: defaultTuning.energy.max })
 })
 
 /** A wall standing at `box`, low (a hop goes over it) or tall. */
 const placeWall = (box: Box2, low: boolean) =>
-  Game.Schedule(Game.System("Test/PlaceWall", { commands: Game.System.commands(Game.System.spawns(Wall, LowWall)) }, ({ commands }) => {
+  Game.Schedule(Game.System("Test/PlaceWall", { commands: Command.allow(Command.spawns(Wall, LowWall)) }, ({ commands }) => {
     commands.spawnIn(RunScope, low ? Game.Command.spawn([Wall, box], [LowWall, {}]) : Game.Command.spawn([Wall, box]))
   }), Game.Schedule.applyDeferred())
 
 const field = (options: StartOptions = {}) => {
   const run = start({ kits: "shipped", ...options, pointer: [{ frame: 0, move: cursorAt({ x: 300, y: 0 }) }] })
-  return { ...run, world: () => run.runtime.inspect(World) }
+  return { ...run, world: () => Inspector.run(run.runtime, World) }
 }
 
 /** Where walking right on the screen faces her, on the floor. */

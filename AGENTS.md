@@ -128,7 +128,10 @@ keeps them, and releasing).
   come from `@typeonce/ritmo`; vectors, swept collision, and the flow field
   from `@typeonce/ritmo-math` (`Vec2`, `Box2`, `Collide2`, `FlowField`); the
   spatial grid is the game's own (`src/physics/spatial-grid.ts`, copied from
-  the Ritmo skill's spatial-grid playbook). Content (`src/content/`) may
+  the Ritmo skill's spatial-grid playbook). A system goes through its entities
+  with `matches(queries.x)` (`src/features/matches.ts`), in the order they
+  were spawned: the engine's own `each()` groups them by the components they
+  hold, so use it only where each entity is handled on its own. Content (`src/content/`) may
   import `Ops`. The Ritmo skills are linked in `.agents/skills/` from the
   installed package (`ritmo`, and `ritmo-prototype`, `ritmo-onboarding`,
   `ritmo-polish` as `SETUP.md` step 2 lists), so they follow every upgrade.

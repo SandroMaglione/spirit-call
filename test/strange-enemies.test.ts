@@ -1,3 +1,6 @@
+import * as Command from "@typeonce/ritmo/Command"
+import * as Inspector from "@typeonce/ritmo/Inspector"
+import { matches } from "../src/features/matches.ts"
 import { describe, expect, it } from "vitest"
 import type { Vec2 } from "@typeonce/ritmo-math/Vec2"
 
@@ -19,39 +22,38 @@ const World = Game.Inspector("Test/StrangeEnemies", {
     bursts: Game.Query({ selection: { burst: Game.Query.read(Burst) } })
   }
 }, ({ queries }) => ({
-  player: queries.player.data.health.get(queries.player.each()[0]!).current,
-  playerAt: queries.player.data.position.get(queries.player.each()[0]!),
-  enemies: queries.enemies.each().map((entity) => {
-    const { data } = queries.enemies
+  player: queries.player.read(matches(queries.player)[0]!, "health").current,
+  playerAt: queries.player.read(matches(queries.player)[0]!, "position"),
+  enemies: matches(queries.enemies).map((entity) => {
     return {
-      id: entity.id,
-      kind: data.enemy.get(entity).kind,
-      at: data.position.get(entity),
-      health: data.health.get(entity).current,
-      attack: data.attacker.get(entity),
-      phase: data.phase.get(entity)._tag,
-      ward: data.ward.get(entity)
+      id: entity,
+      kind: queries.enemies.read(entity, "enemy").kind,
+      at: queries.enemies.read(entity, "position"),
+      health: queries.enemies.read(entity, "health").current,
+      attack: queries.enemies.read(entity, "attacker"),
+      phase: queries.enemies.read(entity, "phase")._tag,
+      ward: queries.enemies.read(entity, "ward")
     }
   }),
-  bursts: queries.bursts.each().map((entity) => queries.bursts.data.burst.get(entity))
+  bursts: matches(queries.bursts).map((entity) => queries.bursts.read(entity, "burst"))
 }))
 
 /** Training with only these enemies, at offsets from the player (who stands still unless moved). */
 const field = (enemies: ReadonlyArray<{ readonly kind: EnemyKind; readonly offset: Vec2 }>) => {
   const run = start()
-  const Spawn = Game.System("Test/SpawnSome", { commands: Game.System.commands(Game.System.spawns(Enemy, ...EnemyOptionalParts)) }, ({ commands }) => {
+  const Spawn = Game.System("Test/SpawnSome", { commands: Command.allow(Command.spawns(Enemy, ...EnemyOptionalParts)) }, ({ commands }) => {
     for (const { kind, offset } of enemies) commands.spawnIn(RunScope, makeEnemy(plainEnemies(defaultTuning), kind, { x: center.x + offset.x, y: center.y + offset.y }))
   })
   expectOk(run.runtime.tick(Game.Schedule(ClearEnemies, Game.Schedule.applyDeferred(), Spawn, Game.Schedule.applyDeferred())))
-  const world = () => run.runtime.inspect(World)
+  const world = () => Inspector.run(run.runtime, World)
   /** A blow of `damage` from the player on the enemy with id `id`, landing next step. */
   const strike = (id: number, damage: number) => {
     const Strike = Game.System("Test/Strike", {
       queries: { enemies: Game.Query({ selection: { health: Game.Query.read(Health) }, with: [Enemy] }) },
       events: { damage: Game.System.writeEvent(Damage) }
     }, ({ queries, events }) => {
-      for (const entity of queries.enemies.each()) {
-        if (entity.id === id) events.damage.emit({ target: Game.Entity.handle(entity.id, Health), faction: "player", direction: { x: 1, y: 0 }, blow: blow({ damage, knockback: 0 }) })
+      for (const entity of matches(queries.enemies)) {
+        if (entity === id) events.damage.emit({ target: Game.Entity.handle(entity, Health), faction: "player", direction: { x: 1, y: 0 }, blow: blow({ damage, knockback: 0 }) })
       }
     })
     expectOk(run.runtime.tick(Game.Schedule(Strike)))
@@ -61,10 +63,9 @@ const field = (enemies: ReadonlyArray<{ readonly kind: EnemyKind; readonly offse
     const Place = Game.System("Test/Place", {
       queries: { player: Game.Query({ selection: { position: Game.Query.write(Position), previous: Game.Query.write(PrevPosition) }, with: [Player] }) }
     }, ({ queries }) => {
-      const { data } = queries.player
-      for (const entity of queries.player.each()) {
-        data.position.set(entity, at)
-        data.previous.set(entity, at)
+      for (const entity of matches(queries.player)) {
+        queries.player.write(entity, "position", at)
+        queries.player.write(entity, "previous", at)
       }
     })
     expectOk(run.runtime.tick(Game.Schedule(Place)))

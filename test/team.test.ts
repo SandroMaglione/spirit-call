@@ -1,3 +1,5 @@
+import * as Inspector from "@typeonce/ritmo/Inspector"
+import { matches } from "../src/features/matches.ts"
 import { describe, expect, it } from "vitest"
 import type { Vec2 } from "@typeonce/ritmo-math/Vec2"
 
@@ -32,20 +34,20 @@ const TeamState = Game.Inspector("Test/Team", {
   },
   resources: { teamSwitch: Game.System.readResource(TeamSwitch) }
 }, ({ queries, resources }) => ({
-  members: queries.members.each()
+  members: matches(queries.members)
     .map((entity) => ({
-      ...queries.members.data.member.get(entity),
-      health: queries.members.data.health.get(entity).current,
-      energy: queries.members.data.energy.get(entity).current,
-      special: queries.members.data.skills.get(entity).special.cooldown,
-      state: queries.members.data.state.get(entity).current,
-      step: queries.members.data.basicAttack.get(entity).step,
-      position: queries.members.data.position.get(entity),
-      invulnerable: queries.members.data.invulnerable.get(entity)?.remaining,
-      onField: queries.members.data.player.has(entity)
+      ...queries.members.read(entity, "member"),
+      health: queries.members.read(entity, "health").current,
+      energy: queries.members.read(entity, "energy").current,
+      special: queries.members.read(entity, "skills").special.cooldown,
+      state: queries.members.read(entity, "state").current,
+      step: queries.members.read(entity, "basicAttack").step,
+      position: queries.members.read(entity, "position"),
+      invulnerable: queries.members.read(entity, "invulnerable")?.remaining,
+      onField: queries.members.read(entity, "player") !== undefined
     }))
     .sort((left, right) => left.slot - right.slot),
-  discs: queries.discs.each().length,
+  discs: queries.discs.count(),
   switchCooldown: resources.teamSwitch.get().cooldown
 }))
 
@@ -53,13 +55,13 @@ const TeamState = Game.Inspector("Test/Team", {
 const ChargeTeam = Game.System("Test/ChargeTeam", {
   queries: { members: Game.Query({ selection: { energy: Game.Query.write(Energy) } }) }
 }, ({ queries }) => {
-  for (const entity of queries.members.each()) queries.members.data.energy.set(entity, { current: tuning.energy.max })
+  for (const entity of matches(queries.members)) queries.members.write(entity, "energy", { current: tuning.energy.max })
 })
 
 /** A run with `team`; `world()` is the team's state, `field()` the one on the field. */
 const run = (team: ReadonlyArray<BuildValue>, options: StartOptions = {}) => {
   const started = start({ ...options, team })
-  const world = () => started.runtime.inspect(TeamState)
+  const world = () => Inspector.run(started.runtime, TeamState)
   return { ...started, world, field: () => world().members.find((member) => member.onField) }
 }
 
@@ -68,7 +70,7 @@ const putIn = (slot: number, state: ActiveState) => {
   const Put = Game.System("Test/PutInState", {
     queries: { members: Game.Query({ selection: { member: Game.Query.read(Member), state: Game.Query.write(ElementState) } }) }
   }, ({ queries }) => {
-    for (const entity of queries.members.each()) if (queries.members.data.member.get(entity).slot === slot) queries.members.data.state.set(entity, { current: state })
+    for (const entity of matches(queries.members)) if (queries.members.read(entity, "member").slot === slot) queries.members.write(entity, "state", { current: state })
   })
   return Game.Schedule(Put)
 }
@@ -78,7 +80,7 @@ const fire = (dps: number, seconds = 30): ActiveState => ({ id: "burning", remai
 
 const Tallied = Game.Inspector("Test/Tally", { resources: { stats: Game.System.readResource(Stats) } }, ({ resources }) => resources.stats.get().tally)
 
-const flowOf = (started: ReturnType<typeof start>) => started.runtime.inspect(ReadFlow)
+const flowOf = (started: ReturnType<typeof start>) => Inspector.run(started.runtime, ReadFlow)
 
 describe("a team in the arena", () => {
   it("starts with the first one on the field and the others on the bench, with no body", () => {
@@ -238,7 +240,7 @@ describe("falling", () => {
     expect(incoming.slot).toBe(1)
     expect(incoming.invulnerable).toBeGreaterThan(tuning.team.fallProtection - 0.1)
     // A beat as she comes in: the enemies slow for a moment.
-    expect(team.runtime.inspect(Beat)).toBeGreaterThan(0)
+    expect(Inspector.run(team.runtime, Beat)).toBeGreaterThan(0)
     expect(flowOf(team)).toBe("Playing")
 
     expectOk(team.runtime.tick(putIn(1, fire(400))))
@@ -258,12 +260,12 @@ describe("falling", () => {
     const max = tuning.characters.swordsman.stats.hp + tuning.characters.gunner.stats.hp
     const left = team.world().members[1]!.health
     // A burn's ticks are no blows: no hit taken, but a fall.
-    expect(team.runtime.inspect(Tallied)).toMatchObject({ falls: 1, hitsTaken: 0, healthLeft: Math.floor((left / max) * 100), ultimates: 0 })
+    expect(Inspector.run(team.runtime, Tallied)).toMatchObject({ falls: 1, hitsTaken: 0, healthLeft: Math.floor((left / max) * 100), ultimates: 0 })
 
     const ultimate = run([swordsman, gunner], { party: [{ frame: 1, slot: 1, ultimate: true }] })
     expectOk(ultimate.runtime.tick(Game.Schedule(ChargeTeam)))
     ultimate.step(4)
-    expect(ultimate.runtime.inspect(Tallied)).toMatchObject({ ultimates: 1, falls: 0, healthLeft: 100 })
+    expect(Inspector.run(ultimate.runtime, Tallied)).toMatchObject({ ultimates: 1, falls: 0, healthLeft: 100 })
   })
 
   it("holds the one coming in while the one who fell goes down, the enemies crawling; her protection counts from when she steps in", () => {

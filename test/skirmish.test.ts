@@ -1,3 +1,6 @@
+import * as Command from "@typeonce/ritmo/Command"
+import * as Inspector from "@typeonce/ritmo/Inspector"
+import { matches } from "../src/features/matches.ts"
 import { describe, expect, it } from "vitest"
 
 import { defaultTuning, tuningWith, engine } from "../src/config/tuning.ts"
@@ -14,11 +17,10 @@ const World = Game.Inspector("Test/Skirmish", {
     player: Game.Query({ selection: { position: Game.Query.read(Position) }, with: [Player] })
   }
 }, ({ queries }) => {
-  const player = queries.player.data.position.get(queries.player.each()[0]!)
-  const { data } = queries.enemies
-  return queries.enemies.each().map((entity) => {
-    const position = data.position.get(entity)
-    return { mode: data.mode.get(entity)._tag, distance: Math.hypot(position.x - player.x, position.y - player.y) }
+  const player = queries.player.read(matches(queries.player)[0]!, "position")
+  return matches(queries.enemies).map((entity) => {
+    const position = queries.enemies.read(entity, "position")
+    return { mode: queries.enemies.read(entity, "mode")._tag, distance: Math.hypot(position.x - player.x, position.y - player.y) }
   })
 })
 
@@ -26,7 +28,7 @@ const World = Game.Inspector("Test/Skirmish", {
 const surrounded = (count: number, distance: number) => {
   const tuning = tuningWith({ characters: { swordsman: { stats: { hp: 1_000_000 } } } })
   const run = start({ tuning })
-  const Place = Game.System("Test/Surround", { commands: Game.System.commands(Game.System.spawns(Enemy, ...EnemyOptionalParts)) }, ({ commands }) => {
+  const Place = Game.System("Test/Surround", { commands: Command.allow(Command.spawns(Enemy, ...EnemyOptionalParts)) }, ({ commands }) => {
     for (let index = 0; index < count; index++) {
       const angle = (index / count) * Math.PI * 2
       commands.spawnIn(RunScope, makeEnemy(tuning, "chaser", { x: center.x + Math.cos(angle) * distance, y: center.y + Math.sin(angle) * distance }))
@@ -43,7 +45,7 @@ describe("skirmishing enemies", () => {
     let attacked = false
     for (let step = 0; step < steps(8); step++) {
       run.step()
-      const enemies = run.runtime.inspect(World)
+      const enemies = Inspector.run(run.runtime, World)
       const engaged = enemies.filter((enemy) => enemy.mode === "engage").length
       engagedMost = Math.max(engagedMost, engaged)
       if (step > steps(2)) {
@@ -62,7 +64,7 @@ describe("skirmishing enemies", () => {
     const distances: Array<number> = []
     for (let step = 0; step < steps(6); step++) {
       run.step()
-      const [enemy] = run.runtime.inspect(World)
+      const [enemy] = Inspector.run(run.runtime, World)
       if (modes.at(-1) !== enemy!.mode) modes.push(enemy!.mode)
       distances.push(enemy!.distance)
     }

@@ -1,3 +1,6 @@
+import * as Command from "@typeonce/ritmo/Command"
+import * as Inspector from "@typeonce/ritmo/Inspector"
+import { matches } from "../src/features/matches.ts"
 import * as Random from "@typeonce/ritmo/Random"
 import { Descriptor } from "@typeonce/ritmo"
 import { Keyboard, Pointer, Touch } from "@typeonce/ritmo-browser"
@@ -21,7 +24,7 @@ const HitStopState = Game.Inspector("Test/HitStopState", {
 }, ({ resources, queries }) => ({
   hitStop: resources.hitStop.get().remaining,
   step: resources.time.get().step,
-  dash: queries.player.each().map((player) => queries.player.data.dash.get(player))[0]
+  dash: matches(queries.player).map((player) => queries.player.read(player, "dash"))[0]
 }))
 
 describe("hit-stop", () => {
@@ -29,11 +32,11 @@ describe("hit-stop", () => {
     const tuning = withGun(tuningWith({ feedback: { hitStopOnKill: 0.1 } }), { power: 1000, speed: 1_000_000, range: 100_000 })
     // A dummy right in front of the player dies to the first shot.
     const run = start({ tuning, build: gunner, pointer: [{ frame: 0, move: { x: 900, y: 360 }, press: ["primary"], release: ["primary"] }] })
-    const Spawn = Game.System("Test/SpawnTarget", { commands: Game.System.commands(Game.System.spawns(Enemy, ...EnemyOptionalParts)) }, ({ commands }) => {
+    const Spawn = Game.System("Test/SpawnTarget", { commands: Command.allow(Command.spawns(Enemy, ...EnemyOptionalParts)) }, ({ commands }) => {
       commands.spawnIn(RunScope, makeEnemy(tuning, "dummy", { x: 1000, y: 800 }))
     })
     expectOk(run.runtime.tick(Game.Schedule(Spawn, Game.Schedule.applyDeferred())))
-    const frozen = () => run.runtime.inspect(HitStopState).hitStop > 1e-9
+    const frozen = () => Inspector.run(run.runtime, HitStopState).hitStop > 1e-9
 
     // Step 1 fires, step 2 hits and kills: the freeze starts in that same step
     // (the `frozen` check sees the hit-stop ApplyDamage just started).
@@ -53,7 +56,7 @@ describe("hit-stop", () => {
       pointer: [{ frame: 0, move: { x: 900, y: 360 }, press: ["primary"], release: ["primary"] }],
       keys: doubleTap("right", 2)
     })
-    const Spawn = Game.System("Test/SpawnTarget", { commands: Game.System.commands(Game.System.spawns(Enemy, ...EnemyOptionalParts)) }, ({ commands }) => {
+    const Spawn = Game.System("Test/SpawnTarget", { commands: Command.allow(Command.spawns(Enemy, ...EnemyOptionalParts)) }, ({ commands }) => {
       commands.spawnIn(RunScope, makeEnemy(tuning, "dummy", { x: 1000, y: 800 }))
     })
     expectOk(run.runtime.tick(Game.Schedule(Spawn, Game.Schedule.applyDeferred())))
@@ -74,7 +77,7 @@ describe("live tuning", () => {
     const runtime = made.value
     const ReadTuning = Game.Inspector("Test/Tuning", { resources: { tuning: Game.System.readResource(Tuning) } }, ({ resources }) => resources.tuning.get())
     expectOk(runtime.tick(Game.Schedule(ApplyDevCommands)))
-    const tuning = runtime.inspect(ReadTuning)
+    const tuning = Inspector.run(runtime, ReadTuning)
     expect(tuning.dash.distance).toBe(999)
     expect(tuning.waves.enabled).toBe(false)
     expect(tuning.dash.duration).toBe(defaultTuning.dash.duration)
@@ -124,7 +127,7 @@ describe("render sync under multi-rate ticking", () => {
     })
     const Count = Game.Inspector("Test/Renderables", {
       queries: { all: Game.Query({ selection: { renderable: Game.Query.read(Renderable) } }) }
-    }, ({ queries }) => queries.all.each().length)
+    }, ({ queries }) => queries.all.count())
 
     const tuning = stressTuning()
     const made = Game.Runtime.make({
@@ -151,7 +154,7 @@ describe("render sync under multi-rate ticking", () => {
     for (let frame = 0; frame < 120; frame++) {
       for (let fixed = 0; fixed <= frame % 5; fixed++) expectOk(runtime.tick(step))
       expectOk(runtime.tick(render))
-      expect(registry.size).toBe(runtime.inspect(Count))
+      expect(registry.size).toBe(Inspector.run(runtime, Count))
     }
   })
 })
@@ -162,11 +165,11 @@ describe("hit-stop and game over", () => {
     // Game-over detection must not be skipped by it, or the Death event is lost.
     const tuning = tuningWith({ characters: { swordsman: { stats: { hp: 5 } } }, feedback: { hitStopOnPlayerHit: 0.2 } })
     const run = start({ tuning })
-    const Spawn = Game.System("Test/SpawnChaser", { commands: Game.System.commands(Game.System.spawns(Enemy, ...EnemyOptionalParts)) }, ({ commands }) => {
+    const Spawn = Game.System("Test/SpawnChaser", { commands: Command.allow(Command.spawns(Enemy, ...EnemyOptionalParts)) }, ({ commands }) => {
       commands.spawnIn(RunScope, makeEnemy(tuning, "chaser", { x: 1000, y: 900 }))
     })
     expectOk(run.runtime.tick(Game.Schedule(Spawn, Game.Schedule.applyDeferred())))
-    const flow = () => run.runtime.inspect(ReadFlow)
+    const flow = () => Inspector.run(run.runtime, ReadFlow)
     for (let step = 0; step < 300 && flow() === "Playing"; step++) run.step()
     expect(flow()).toBe("GameOver")
   })

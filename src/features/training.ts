@@ -3,6 +3,7 @@
  * there (see `ApplyDamage`), and out of the fire each member's health comes
  * back, so practice never stops for long.
  */
+import { matches } from "./matches.ts"
 import { Challenge, ElementState, Game, Health, Member, Time, Tuning } from "../schema.ts"
 
 /** The share of her health a member regains each second while not burning. */
@@ -15,11 +16,10 @@ export const MendInTraining = Game.System("Shooter/MendInTraining", {
   const tuning = resources.tuning.get()
   if (!tuning.waves.enabled || tuning.challenges[resources.challenge.get()].objective.kind !== "training") return
   const dt = resources.time.get().dt
-  const { data } = queries.members
-  for (const entity of queries.members.each()) {
-    if (data.state.get(entity).current?.id === "burning") continue
-    const health = data.health.get(entity)
+  for (const entity of matches(queries.members)) {
+    if (queries.members.read(entity, "state").current?.id === "burning") continue
+    const health = queries.members.read(entity, "health")
     if (health.current >= health.max) continue
-    data.health.set(entity, { current: Math.min(health.max, health.current + health.max * mendPerSecond * dt), max: health.max })
+    queries.members.write(entity, "health", { current: Math.min(health.max, health.current + health.max * mendPerSecond * dt), max: health.max })
   }
 })

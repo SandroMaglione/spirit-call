@@ -7,6 +7,7 @@
  * energy). Colors follow the element of
  * the character on the field (`data-element`).
  */
+import { matches } from "../features/matches.ts"
 import { actionButtons, drawnShare, partyLayout, stickRest, teamKeys, touchLayout } from "../config/input.ts"
 import { moveNames } from "../config/keys.ts"
 import type { KeyChoices } from "../config/keys.ts"
@@ -14,7 +15,7 @@ import { bySlot, skillSlots } from "../content/skills.ts"
 import type { Tuning as TuningValue } from "../config/tuning.ts"
 import type { SkillSpec } from "../content/skills.ts"
 import { view } from "../config/view.ts"
-import { Challenge, Controls, Dash, ElementState, EnemyLevel, Energy, Flow, Game, Health, Hit, Member, Passives, Player, RenderClock, RenderHost, Run, Skills, Sounds, Stats, TeamSwitch, TouchInput, Tuning, Tutorial, Waves, BasicAttack } from "../schema.ts"
+import { Challenge, Controls, Dash, ElementState, EnemyLevel, Energy, Flow, Game, Health, Hit, Member, Passives, Player, RenderClock, RenderHost, Run, Skills, Sounds, Stats, TeamSwitch, TouchPad, Tuning, Tutorial, Waves, BasicAttack } from "../schema.ts"
 import type { SkillsValue, TutorialValue, WavesValue } from "../schema.ts"
 import type { ChallengeSpec } from "../content/challenges.ts"
 import { dashOf, traitsIn } from "../features/build.ts"
@@ -37,7 +38,7 @@ export const SyncTouchPad = Game.System("Shooter/SyncTouchPad", {
     })
   },
   resources: { controls: Game.System.readResource(Controls), tuning: Game.System.readResource(Tuning) },
-  services: { host: Game.System.service(RenderHost), touch: Game.System.service(TouchInput) }
+  services: { host: Game.System.service(RenderHost), touch: Game.System.service(TouchPad) }
 }, ({ queries, resources, services }) => {
   const hud = services.host.hud
   const pad = hud.pad
@@ -74,28 +75,29 @@ export const SyncTouchPad = Game.System("Shooter/SyncTouchPad", {
   }
 
   const tuning = resources.tuning.get()
-  const [player] = queries.player.each()
-  const { data } = queries.player
-  const slots = player === undefined ? undefined : skillStatus(tuning, data.skills.get(player), data.energy.get(player).current)
+  const [player] = matches(queries.player)
+  const slots = player === undefined ? undefined : skillStatus(tuning, queries.player.read(player, "skills"), queries.player.read(player, "energy").current)
   const fill = {
     // The attack recharges between moves.
-    attack: player === undefined ? 0 : recharge(data.basicAttack.get(player)),
+    attack: player === undefined ? 0 : recharge(queries.player.read(player, "basicAttack")),
     special: slots?.special.recharge ?? 0,
     // Ready while a charge is left; otherwise waiting for the next one.
-    dash: player === undefined || data.dash.get(player).charges > 0 ? 0 : data.dash.get(player).cooldown / dashOf(tuning, data.member.get(player).character, traitsIn(data.passives.get(player))).cooldown,
+    dash: player === undefined || queries.player.read(player, "dash").charges > 0
+      ? 0
+      : queries.player.read(player, "dash").cooldown / dashOf(tuning, queries.player.read(player, "member").character, traitsIn(queries.player.read(player, "passives"))).cooldown,
     ultimate: slots?.ultimate.recharge ?? 1
   }
   // Seconds left, on the buttons that wait for a cooldown (the ultimate waits for energy, the attack only a moment).
   const seconds = {
     attack: 0,
-    special: player === undefined || (slots?.special.spec.cooldown ?? 0) <= 0 ? 0 : data.skills.get(player).special.cooldown,
-    dash: player === undefined || data.dash.get(player).charges > 0 ? 0 : data.dash.get(player).cooldown,
-    ultimate: player === undefined ? 0 : data.skills.get(player).ultimate.cooldown
+    special: player === undefined || (slots?.special.spec.cooldown ?? 0) <= 0 ? 0 : queries.player.read(player, "skills").special.cooldown,
+    dash: player === undefined || queries.player.read(player, "dash").charges > 0 ? 0 : queries.player.read(player, "dash").cooldown,
+    ultimate: player === undefined ? 0 : queries.player.read(player, "skills").ultimate.cooldown
   }
   // Icons: the attack's by her class, the skills' by the skill in each slot.
   if (player !== undefined) {
-    showIcon(pad.buttons.attack.icon, classIcons, tuning.characters[data.member.get(player).character].class)
-    for (const slot of skillSlots) showIcon(pad.buttons[slot].icon, skillIcons, data.skills.get(player)[slot].skill)
+    showIcon(pad.buttons.attack.icon, classIcons, tuning.characters[queries.player.read(player, "member").character].class)
+    for (const slot of skillSlots) showIcon(pad.buttons[slot].icon, skillIcons, queries.player.read(player, "skills")[slot].skill)
   }
   for (const name of actionButtons) {
     const zone = layout.buttons[name]
@@ -152,7 +154,7 @@ export const SyncTeam = Game.System("Shooter/SyncTeam", {
     })
   },
   resources: { tuning: Game.System.readResource(Tuning), teamSwitch: Game.System.readResource(TeamSwitch), controls: Game.System.readResource(Controls) },
-  services: { host: Game.System.service(RenderHost), touch: Game.System.service(TouchInput) }
+  services: { host: Game.System.service(RenderHost), touch: Game.System.service(TouchPad) }
 }, ({ queries, resources, services }) => {
   const tuning = resources.tuning.get()
   const team = services.host.hud.team
@@ -162,24 +164,23 @@ export const SyncTeam = Game.System("Shooter/SyncTeam", {
   const waiting = wait > 0
   // The switch's wait, as the share of it left (it fills each face that waits).
   setStyle(team.root, "--wait", String(Math.min(1, wait / tuning.team.switchCooldown)))
-  const members = queries.members.each()
-  const { data } = queries.members
+  const members = matches(queries.members)
   // A team of one has nothing to switch to.
   const shown = members.length > 1
   const rows = touchMode ? partyLayout(services.host.size, services.host.safeArea()) : undefined
   team.members.forEach((refs, slot) => {
-    const found = shown ? members.find((member) => data.member.get(member).slot === slot) : undefined
+    const found = shown ? members.find((member) => queries.members.read(member, "member").slot === slot) : undefined
     setHidden(refs.root, found === undefined)
     if (found === undefined) return
-    const character = data.member.get(found).character
-    const health = data.health.get(found)
+    const character = queries.members.read(found, "member").character
+    const health = queries.members.read(found, "health")
     const fallen = health.current <= 0
-    const ultimate = data.skills.get(found).ultimate
-    const ready = skillRecharge(tuning.skills[ultimate.skill], ultimate.cooldown, data.energy.get(found).current) <= 0
-    const state = data.state.get(found).current
-    refs.root.classList.toggle("is-field", data.player.has(found))
+    const ultimate = queries.members.read(found, "skills").ultimate
+    const ready = skillRecharge(tuning.skills[ultimate.skill], ultimate.cooldown, queries.members.read(found, "energy").current) <= 0
+    const state = queries.members.read(found, "state").current
+    refs.root.classList.toggle("is-field", queries.members.read(found, "player") !== undefined)
     refs.root.classList.toggle("is-fallen", fallen)
-    refs.root.classList.toggle("is-waiting", waiting && !data.player.has(found) && !fallen)
+    refs.root.classList.toggle("is-waiting", waiting && queries.members.read(found, "player") === undefined && !fallen)
     refs.root.classList.toggle("is-ready", ready && !fallen)
     // Her ultimate's icon left of her row once it is ready, as Genshin's: worth switching to her.
     showIcon(refs.burst, skillIcons, ultimate.skill)
@@ -304,10 +305,9 @@ export const SyncHud = Game.System("Shooter/SyncHud", {
   setText(hud.hint, keyHint(services.host.keys))
   const player = queries.player.singleOptional()
   const field = player.ok ? player.value : undefined
-  const { data } = queries.player
   if (field !== undefined) {
     // Each slot drains as its cooldown runs down and as energy fills up.
-    const slots = skillStatus(tuning, data.skills.get(field), data.energy.get(field).current)
+    const slots = skillStatus(tuning, queries.player.read(field, "skills"), queries.player.read(field, "energy").current)
     for (const slot of skillSlots) {
       const refs = hud.skills[slot]
       setText(refs.root.querySelector("kbd"), services.host.keys[slot].name)
@@ -315,12 +315,12 @@ export const SyncHud = Game.System("Shooter/SyncHud", {
       setStyle(refs.cooldown, "height", `${100 * slots[slot].recharge}%`)
       refs.root.classList.toggle("is-ready", slots[slot].recharge <= 0)
     }
-    const element = elementOf(tuning, data.member.get(field).character)
+    const element = elementOf(tuning, queries.player.read(field, "member").character)
     if ((hud.root.dataset["element"] ?? null) !== element) {
       if (element === null) delete hud.root.dataset["element"]
       else hud.root.dataset["element"] = element
     }
-    const health = data.health.get(field)
+    const health = queries.player.read(field, "health")
     setStyle(hud.health, "width", `${(100 * health.current) / health.max}%`)
     setText(hud.healthText, `${Math.ceil(health.current)} / ${Math.ceil(health.max)}`)
   } else {
@@ -328,7 +328,7 @@ export const SyncHud = Game.System("Shooter/SyncHud", {
     setText(hud.healthText, "")
   }
   // Her state, as Genshin's: its icon over the left end of her health bar, a ring inside it running down with its time.
-  const state = (field === undefined ? undefined : data.state.get(field).current) ?? null
+  const state = (field === undefined ? undefined : queries.player.read(field, "state").current) ?? null
   const clock = services.host.feedback.stateClock
   setHidden(hud.state, state === null)
   if (state === null) clock.id = null

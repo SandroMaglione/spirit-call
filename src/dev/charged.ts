@@ -3,6 +3,7 @@
  * (a dev tool, to try the ultimates and specials on a phone without building
  * energy or waiting out cooldowns).
  */
+import { matches } from "../features/matches.ts"
 import { Energy, Game, Member, Skills, Tuning } from "../schema.ts"
 
 export const KeepCharged = Game.System("Shooter/Dev/KeepCharged", {
@@ -10,12 +11,11 @@ export const KeepCharged = Game.System("Shooter/Dev/KeepCharged", {
   resources: { tuning: Game.System.readResource(Tuning) }
 }, ({ queries, resources }) => {
   const max = resources.tuning.get().energy.max
-  const { data } = queries.team
-  for (const entity of queries.team.each()) {
-    if (data.energy.get(entity).current < max) data.energy.set(entity, { current: max })
-    const skills = data.skills.get(entity)
+  for (const entity of matches(queries.team)) {
+    if (queries.team.read(entity, "energy").current < max) queries.team.write(entity, "energy", { current: max })
+    const skills = queries.team.read(entity, "skills")
     if (skills.special.cooldown > 0 || skills.ultimate.cooldown > 0) {
-      data.skills.set(entity, { special: { ...skills.special, cooldown: 0 }, ultimate: { ...skills.ultimate, cooldown: 0 } })
+      queries.team.write(entity, "skills", { special: { ...skills.special, cooldown: 0 }, ultimate: { ...skills.ultimate, cooldown: 0 } })
     }
   }
 })

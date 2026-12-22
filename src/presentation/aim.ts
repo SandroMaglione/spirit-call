@@ -2,6 +2,7 @@
  * Aim cues: the attack area, the touch assist pick, skill aiming previews,
  * the power attack charge, and the mouse reticle.
  */
+import { matches } from "../features/matches.ts"
 import { lerp, normalizeOr, type Vec2 } from "@typeonce/ritmo-math/Vec2"
 import { isMelee } from "../content/attacks.ts"
 import { skillSlots } from "../content/skills.ts"
@@ -35,22 +36,20 @@ export const DrawTouchAim = Game.System("Shooter/DrawTouchAim", {
   services: { host: Game.System.service(RenderHost), clock: Game.System.service(RenderClock) }
 }, ({ queries, resources, services }) => {
   const controls = resources.controls.get()
-  const [player] = queries.player.each()
+  const [player] = matches(queries.player)
   if (player === undefined) return
-  const { data } = queries.player
-  const enemies = queries.enemies.data
   const g = services.host.telegraphs
-  const at = lerp(data.previous.get(player), data.position.get(player), services.clock.alpha)
+  const at = lerp(queries.player.read(player, "previous"), queries.player.read(player, "position"), services.clock.alpha)
   const tuning = resources.tuning.get()
-  const first = attackOf(tuning, data.basicAttack.get(player).attack).combo[0]
+  const first = attackOf(tuning, queries.player.read(player, "basicAttack").attack).combo[0]
   if (first !== undefined && isMelee(first)) {
     const cue = services.host.feedback.slashCue
     const range = first.reach + tuning.touch.assist.range
-    const nearby = queries.enemies.each().some((entity) => {
-      const enemy = enemies.position.get(entity)
-      return Math.hypot(enemy.x - at.x, enemy.y - at.y) - enemies.hurtbox.get(entity).radius <= range
+    const nearby = matches(queries.enemies).some((entity) => {
+      const enemy = queries.enemies.read(entity, "position")
+      return Math.hypot(enemy.x - at.x, enemy.y - at.y) - queries.enemies.read(entity, "hurtbox").radius <= range
     })
-    const recharging = data.basicAttack.get(player).cooldown > 0
+    const recharging = queries.player.read(player, "basicAttack").cooldown > 0
     const seconds = services.clock.frameSeconds
     if (nearby || recharging) {
       cue.idle = 0
@@ -64,8 +63,8 @@ export const DrawTouchAim = Game.System("Shooter/DrawTouchAim", {
       // A hammer's blow: the circle it comes down on.
       const halfAngle = first.shape === "arc" ? (first.arcDegrees * Math.PI) / 360 : Math.PI
       const area = first.shape === "slam"
-        ? moveArea(first, at, data.aim.get(player)).area
-        : { kind: "cone" as const, origin: at, direction: data.aim.get(player), radius: first.reach, halfAngle }
+        ? moveArea(first, at, queries.player.read(player, "aim")).area
+        : { kind: "cone" as const, origin: at, direction: queries.player.read(player, "aim"), radius: first.reach, halfAngle }
       // (A hammer's circle fainter: its blow's own look marks it as it falls.)
       const faint = first.shape === "slam" ? 0.6 : 1
       drawArea(g, area, 0, {
@@ -76,11 +75,11 @@ export const DrawTouchAim = Game.System("Shooter/DrawTouchAim", {
     }
   }
   // Charging: the power move's area fills up with the charge, bright once full.
-  const current = data.basicAttack.get(player)
+  const current = queries.player.read(player, "basicAttack")
   const power = attackOf(tuning, current.attack).power
   const charge = power === null ? 0 : chargeOf(power, current.held)
   if (power !== null && charge > 0) {
-    const aim = data.aim.get(player)
+    const aim = queries.player.read(player, "aim")
     const move = power.move
     const area = isMelee(move)
       ? moveArea(move, at, aim).area
@@ -99,10 +98,10 @@ export const DrawTouchAim = Game.System("Shooter/DrawTouchAim", {
   if (controls.device !== "touch") return
   // The enemy an attack now would turn toward (attack assist), ringed on the floor.
   if (controls.assistTarget !== null) {
-    for (const entity of queries.enemies.each()) {
-      if (entity.id !== controls.assistTarget) continue
-      const target = lerp(enemies.previous.get(entity), enemies.position.get(entity), services.clock.alpha)
-      const radius = enemies.hurtbox.get(entity).radius + 8
+    for (const entity of matches(queries.enemies)) {
+      if (entity !== controls.assistTarget) continue
+      const target = lerp(queries.enemies.read(entity, "previous"), queries.enemies.read(entity, "position"), services.clock.alpha)
+      const radius = queries.enemies.read(entity, "hurtbox").radius + 8
       g.fillCircle(target.x, target.y, radius, view.reticle, controls.attackHeld ? 0.18 : 0.08)
       g.strokeCircle(target.x, target.y, radius, 3, view.reticle, controls.attackHeld ? 0.95 : 0.6)
     }
@@ -113,7 +112,7 @@ export const DrawTouchAim = Game.System("Shooter/DrawTouchAim", {
     const reach = Math.min(moveReach(first), 320) / (Math.hypot(dx, dy) || 1)
     g.line(at.x, at.y, at.x + dx * reach, at.y + dy * reach, 3, view.reticle, 0.45)
   }
-  const skills = data.skills.get(player)
+  const skills = queries.player.read(player, "skills")
   for (const slot of skillSlots) {
     const aiming = controls.skills[slot].aiming
     if (aiming !== null) drawSkillAim(g, tuning.skills[skills[slot].skill].effect, at, aiming)

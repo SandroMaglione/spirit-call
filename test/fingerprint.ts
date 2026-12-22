@@ -8,6 +8,8 @@
  * reads back as the same number), and each sample is hashed (FNV-1a), so a
  * difference in the last bit of any of them shows.
  */
+import * as Inspector from "@typeonce/ritmo/Inspector"
+import { matches } from "../src/features/matches.ts"
 import { expectOk } from "./helpers.ts"
 import type { HostClock } from "@typeonce/ritmo"
 import { Keyboard, Pointer } from "@typeonce/ritmo-browser"
@@ -61,9 +63,9 @@ const Bodies = Game.Inspector("Determinism/Bodies", {
   queries: { bodies: Game.Query({ selection: { position: Game.Query.read(Position), health: Game.Query.read(Health), state: Game.Query.optional(ElementState) } }) },
   resources: { log: Game.System.readResource(RunLog), result: Game.System.readResource(RunResult) }
 }, ({ queries, resources }) => ({
-  bodies: queries.bodies.each().map((entity) => {
-    const at = queries.bodies.data.position.get(entity), health = queries.bodies.data.health.get(entity), state = queries.bodies.data.state.get(entity)
-    return [entity.id, at.x, at.y, health.current, health.max, state !== undefined ? state.current : null]
+  bodies: matches(queries.bodies).map((entity) => {
+    const at = queries.bodies.read(entity, "position"), health = queries.bodies.read(entity, "health"), state = queries.bodies.read(entity, "state")
+    return [entity, at.x, at.y, health.current, health.max, state !== undefined ? state.current : null]
   }),
   log: resources.log.get(),
   result: resources.result.get()
@@ -84,7 +86,7 @@ export const makeProbe = () => {
     }
   })
   const take = (runtime: ReturnType<typeof createSimulation>["runtime"], step: number, extra?: unknown) => {
-    const world = runtime.inspect(Bodies)
+    const world = Inspector.run(runtime, Bodies)
     const raw = canonical({ step, bodies: world.bodies, events, log: world.log, ...(extra === undefined ? {} : { result: world.result, extra }) })
     samples.push({ step, raw, hash: fnv1a(raw) })
     events.damage = 0

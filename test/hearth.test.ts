@@ -5,6 +5,8 @@
  * the Wildfire is a pyre that burns what is inside again and again and
  * gives a share of it back as health.
  */
+import * as Inspector from "@typeonce/ritmo/Inspector"
+import { matches } from "../src/features/matches.ts"
 import { describe, expect, it } from "vitest"
 import type { Vec2 } from "@typeonce/ritmo-math/Vec2"
 
@@ -24,8 +26,8 @@ const World = Game.Inspector("Test/Hearth", {
     members: Game.Query({ selection: { health: Game.Query.read(Health) }, with: [Member] })
   }
 }, ({ queries }) => ({
-  enemies: queries.enemies.each().map((entity) => ({ lost: queries.enemies.data.health.get(entity).max - queries.enemies.data.health.get(entity).current, state: queries.enemies.data.state.get(entity).current?.id ?? null, remaining: queries.enemies.data.state.get(entity).current?.remaining ?? 0 })),
-  health: queries.members.data.health.get(queries.members.each()[0]!)
+  enemies: matches(queries.enemies).map((entity) => ({ lost: queries.enemies.read(entity, "health").max - queries.enemies.read(entity, "health").current, state: queries.enemies.read(entity, "state").current?.id ?? null, remaining: queries.enemies.read(entity, "state").current?.remaining ?? 0 })),
+  health: queries.members.read(matches(queries.members)[0]!, "health")
 }))
 
 const Prepare = Game.System("Test/Prepare", {
@@ -34,15 +36,15 @@ const Prepare = Game.System("Test/Prepare", {
     members: Game.Query({ selection: { health: Game.Query.write(Health) }, with: [Member] })
   }
 }, ({ queries }) => {
-  for (const entity of queries.player.each()) queries.player.data.energy.set(entity, { current: defaultTuning.energy.max })
-  for (const entity of queries.members.each()) queries.members.data.health.set(entity, { current: 20, max: queries.members.data.health.get(entity).max })
+  for (const entity of matches(queries.player)) queries.player.write(entity, "energy", { current: defaultTuning.energy.max })
+  for (const entity of matches(queries.members)) queries.members.write(entity, "health", { current: 20, max: queries.members.read(entity, "health").max })
 })
 
 const arena = (dummies: ReadonlyArray<Vec2>, keys: NonNullable<StartOptions["keys"]>) => {
   const run = start({ tuning, kits: "shipped", build: { character: "hearth" }, pointer: [{ frame: 0, move: cursorAt({ x: 300, y: 0 }) }], keys })
   expectOk(run.runtime.tick(placeDummies(dummies, tuning)))
   expectOk(run.runtime.tick(Game.Schedule(Prepare)))
-  return { ...run, world: () => run.runtime.inspect(World) }
+  return { ...run, world: () => Inspector.run(run.runtime, World) }
 }
 
 describe("Hearth's Kindle", () => {

@@ -4,6 +4,8 @@
  * the budget), traits change her dash, weight, and energy, a cost makes blows
  * on her hurt more, and a second wind keeps her standing once a run.
  */
+import * as Inspector from "@typeonce/ritmo/Inspector"
+import { matches } from "../src/features/matches.ts"
 import { describe, expect, it } from "vitest"
 import { distance } from "@typeonce/ritmo-math/Vec2"
 
@@ -22,7 +24,7 @@ import { center, doubleTap, start, testRelic, withRelic, expectOk } from "./help
 const relic = (id: RelicId, tier: 1 | 2 | 3 = 1) => ({ id, tier })
 
 const Vitals = Game.Inspector("Test/TradeoffVitals", { queries: { player: Game.Query({ selection: { health: Game.Query.read(Health) }, with: [Player] }) } }, ({ queries }) =>
-  queries.player.each().map((entity) => queries.player.data.health.get(entity))[0])
+  matches(queries.player).map((entity) => queries.player.read(entity, "health"))[0])
 
 /** A run with `build`, no enemies, and a way to strike her with a blow of no element. */
 const alone = (build: BuildValue, keys: Parameters<typeof start>[0] extends infer Options ? Options extends { keys?: infer Keys } ? Keys : never : never = []) => {
@@ -32,15 +34,15 @@ const alone = (build: BuildValue, keys: Parameters<typeof start>[0] extends infe
       queries: { player: Game.Query({ selection: { health: Game.Query.read(Health) }, with: [Player] }) },
       events: { damage: Game.System.writeEvent(Damage) }
     }, ({ queries, events }) => {
-      for (const entity of queries.player.each()) {
-        events.damage.emit({ target: Game.Entity.handle(entity.id, Health), faction: "enemy", direction: { x: 1, y: 0 }, blow: blow({ damage, knockback: 0, element: null }) })
+      for (const entity of matches(queries.player)) {
+        events.damage.emit({ target: Game.Entity.handle(entity, Health), faction: "enemy", direction: { x: 1, y: 0 }, blow: blow({ damage, knockback: 0, element: null }) })
       }
     })
     expectOk(run.runtime.tick(Game.Schedule(Strike)))
     // Past the blow, its hit-stop, and the untouchable moment after it.
     run.step(Math.ceil(3 / engine.step.dt))
   }
-  return { ...run, strike, health: () => run.runtime.inspect(Vitals)! }
+  return { ...run, strike, health: () => Inspector.run(run.runtime, Vitals)! }
 }
 
 describe("a relic's worth", () => {
@@ -113,7 +115,7 @@ describe("the Survival slot", () => {
     expect(run.health().current).toBeCloseTo(max * 0.2, 6)
     // The second time she falls: no one is left on the field.
     run.strike(10_000)
-    expect(run.runtime.inspect(Vitals)).toBeUndefined()
+    expect(Inspector.run(run.runtime, Vitals)).toBeUndefined()
   })
 
   it("opens after the Brute King, with relics for it", () => {

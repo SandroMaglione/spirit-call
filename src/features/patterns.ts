@@ -13,6 +13,8 @@
  *
  * And what a champion reads beyond the player: how hard it is pressed.
  */
+import * as Command from "@typeonce/ritmo/Command"
+import { matches } from "./matches.ts"
 import { overlapsCircle, type Box2 } from "@typeonce/ritmo-math/Box2"
 import type { Vec2 } from "@typeonce/ritmo-math/Vec2"
 import * as Ops from "@typeonce/ritmo/Ops"
@@ -23,7 +25,7 @@ import { Walls, wallBoxes } from "./motion.ts"
 
 export const LeavePools = Game.System("Shooter/LeavePools", {
   events: { released: Game.System.readEvent(AttackReleased) },
-  commands: Game.System.commands(Game.System.spawns(Ground))
+  commands: Command.allow(Command.spawns(Ground))
 }, ({ events, commands }) => {
   for (const released of events.released.all()) {
     const spec = released.attack
@@ -34,7 +36,7 @@ export const LeavePools = Game.System("Shooter/LeavePools", {
 
 export const ReleaseShockwaves = Game.System("Shooter/ReleaseShockwaves", {
   events: { released: Game.System.readEvent(AttackReleased) },
-  commands: Game.System.commands(Game.System.spawns(Hitbox))
+  commands: Command.allow(Command.spawns(Hitbox))
 }, ({ events, commands }) => {
   for (const released of events.released.all()) {
     const spec = released.attack
@@ -65,7 +67,7 @@ export const CallSupport = Game.System("Shooter/CallSupport", {
   queries: { walls: Walls, elites: Game.Query({ selection: { elite: Game.Query.read(Elite) }, with: [Enemy] }) },
   resources: { tuning: Game.System.readResource(Tuning) },
   events: { released: Game.System.readEvent(AttackReleased) },
-  commands: Game.System.commands(Game.System.spawns(PendingSpawn))
+  commands: Command.allow(Command.spawns(PendingSpawn))
 }, ({ queries, resources, events, commands }) => {
   const tuning = resources.tuning.get()
   for (const released of events.released.all()) {
@@ -75,8 +77,8 @@ export const CallSupport = Game.System("Shooter/CallSupport", {
     const clearance = Math.max(...spec.calls.map((kind) => tuning.enemies[kind].radius)) + 12
     const points = callPoints(released.at, spec.radius, spec.calls.length, clearance, tuning.arena, boxes)
     // The first few come as elites of the caller's element (see `Tuning.elites`).
-    const caller = queries.elites.each().find((entity) => entity.id === released.attacker)
-    const element = caller === undefined ? null : queries.elites.data.elite.get(caller).element ?? null
+    const caller = matches(queries.elites).find((entity) => entity === released.attacker)
+    const element = caller === undefined ? null : queries.elites.read(caller, "elite").element ?? null
     spec.calls.forEach((kind, index) => {
       for (const spawn of makeGroupSpawns(tuning, kind, points[index]!, tuning.waves.spawnWarning, index < spec.elites ? element : null)) commands.spawnIn(RunScope, spawn)
     })
@@ -97,9 +99,8 @@ export const PressChampions = Game.System("Shooter/PressChampions", {
   const rules = resources.tuning.get().champions.pressed
   const dt = resources.time.get().dt
   const hits = events.hit.all()
-  const { data } = queries.rampages
-  for (const entity of queries.rampages.each()) {
-    const struck = hits.filter((hit) => hit.entity === Game.Entity.handle(entity.id, Health) && !hit.periodic).length
-    data.rampage.update(entity, (rampage) => ({ ...rampage, pressure: Math.max(0, rampage.pressure - rules.drain * dt) + struck }))
+  for (const entity of matches(queries.rampages)) {
+    const struck = hits.filter((hit) => hit.entity === Game.Entity.handle(entity, Health) && !hit.periodic).length
+    queries.rampages.update(entity, "rampage", (rampage) => ({ ...rampage, pressure: Math.max(0, rampage.pressure - rules.drain * dt) + struck }))
   }
 })

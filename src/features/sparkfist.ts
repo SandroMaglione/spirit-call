@@ -5,6 +5,8 @@
  * her pace and her dashes coming back are `ControlPlayer`'s, her blows'
  * element `UseBasicAttack`'s.
  */
+import * as Command from "@typeonce/ritmo/Command"
+import { matches } from "./matches.ts"
 import { add, scale } from "@typeonce/ritmo-math/Vec2"
 import { Cast, Dash, Explosion, Game, Hitbox, Member, Overcharged, Passives, Player, Position, RunScope, Time, Tuning, Zap } from "../schema.ts"
 import { dashOf, traitsIn } from "./build.ts"
@@ -16,12 +18,12 @@ const Wielders = Game.Query({ selection: { position: Game.Query.read(Position) }
 export const CastOvercharges = Game.System("Shooter/CastOvercharges", {
   queries: { wielders: Wielders },
   events: { cast: Game.System.readEvent(Cast), explosion: Game.System.writeEvent(Explosion) },
-  commands: Game.System.commands(Game.System.spawns(Hitbox), Game.System.inserts(Overcharged))
+  commands: Command.allow(Command.spawns(Hitbox), Command.inserts(Overcharged))
 }, ({ queries, events, commands }) => {
   for (const cast of events.cast.all()) {
     const effect = cast.effect
     if (effect.kind !== "overcharge") continue
-    const wielder = queries.wielders.getHandle(cast.caster)
+    const wielder = queries.wielders.get(cast.caster)
     if (!wielder.ok) continue
     const strike = castBlow(cast, { ...effect, power: effect.dashStrike.power, knockback: effect.dashStrike.knockback, hitStop: 0.03, heavy: false })
     commands.insert(wielder.value, [Overcharged, { remaining: effect.seconds, effect, blow: strike, skill: cast.skill }])
@@ -49,22 +51,21 @@ export const TickOvercharges = Game.System("Shooter/TickOvercharges", {
   },
   resources: { time: Game.System.readResource(Time), tuning: Game.System.readResource(Tuning) },
   events: { zap: Game.System.writeEvent(Zap) },
-  commands: Game.System.commands(Game.System.spawns(Hitbox), Game.System.removes(Overcharged))
+  commands: Command.allow(Command.spawns(Hitbox), Command.removes(Overcharged))
 }, ({ queries, resources, events, commands }) => {
   const dt = resources.time.get().dt
-  const { data } = queries.overcharged
-  for (const entity of queries.overcharged.each()) {
-    const overcharged = data.overcharged.get(entity)
+  for (const entity of matches(queries.overcharged)) {
+    const overcharged = queries.overcharged.read(entity, "overcharged")
     const remaining = overcharged.remaining - dt
-    if (remaining <= 1e-9 || !data.player.has(entity)) {
+    if (remaining <= 1e-9 || queries.overcharged.read(entity, "player") === undefined) {
       commands.remove(entity, Overcharged)
       continue
     }
-    data.overcharged.set(entity, { ...overcharged, remaining })
+    queries.overcharged.write(entity, "overcharged", { ...overcharged, remaining })
     // A dash started this step (see `ControlPlayer`).
-    const dash = data.dash.get(entity)
+    const dash = queries.overcharged.read(entity, "dash")
     if (dash.since !== 0 || dash.remaining <= 0) continue
-    const length = dashOf(resources.tuning.get(), data.member.get(entity).character, traitsIn(data.passives.get(entity))).distance
+    const length = dashOf(resources.tuning.get(), queries.overcharged.read(entity, "member").character, traitsIn(queries.overcharged.read(entity, "passives"))).distance
     commands.spawnIn(RunScope, Game.Command.spawn([Hitbox, {
       area: { kind: "lane", origin: dash.from, direction: dash.direction, length, halfWidth: overcharged.effect.dashStrike.width / 2 },
       faction: "player",

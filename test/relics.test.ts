@@ -4,6 +4,8 @@
  * an enemy in a state, a perfect dodge, a break) sets off what they say,
  * no more often than they allow.
  */
+import * as Inspector from "@typeonce/ritmo/Inspector"
+import { matches } from "../src/features/matches.ts"
 import { describe, expect, it } from "vitest"
 
 import { defaultTuning, tuningWith } from "../src/config/tuning.ts"
@@ -29,14 +31,13 @@ const World = Game.Inspector("Test/Relics", {
     rocks: Game.Query({ selection: { rock: Game.Query.read(Rock) } })
   }
 }, ({ queries }) => ({
-  enemies: queries.enemies.each().map((entity) => {
-    const { data } = queries.enemies
-    return { position: data.position.get(entity), health: data.health.get(entity).current, state: data.state.get(entity).current?.id ?? null }
+  enemies: matches(queries.enemies).map((entity) => {
+    return { position: queries.enemies.read(entity, "position"), health: queries.enemies.read(entity, "health").current, state: queries.enemies.read(entity, "state").current?.id ?? null }
   }),
-  dash: queries.player.data.dash.get(queries.player.each()[0]!),
-  ground: queries.ground.each().map((entity) => queries.ground.data.ground.get(entity)).filter((pool) => pool.timer !== null),
-  vortices: queries.vortices.each().length,
-  rocks: queries.rocks.each().length
+  dash: queries.player.read(matches(queries.player)[0]!, "dash"),
+  ground: matches(queries.ground).map((entity) => queries.ground.read(entity, "ground")).filter((pool) => pool.timer !== null),
+  vortices: queries.vortices.count(),
+  rocks: queries.rocks.count()
 }))
 
 /** Dummies that last and stay put, not coming back once down. */
@@ -47,7 +48,7 @@ const arena = (build: BuildValue, offsets: ReadonlyArray<{ x: number; y: number 
   const tuning = options.tuning ?? sturdy
   const run = start({ tuning, kits: "shipped", build, ...options, pointer: [{ frame: 0, move: cursorAt(aim) }, ...(options.pointer ?? [])] })
   expectOk(run.runtime.tick(placeDummies(offsets, tuning)))
-  return { ...run, world: () => run.runtime.inspect(World) }
+  return { ...run, world: () => Inspector.run(run.runtime, World) }
 }
 
 const click = (frame: number) => [{ frame, press: ["primary" as const] }, { frame: frame + 1, release: ["primary" as const] }]
@@ -60,20 +61,19 @@ const at = (position: { readonly x: number; readonly y: number }, offset: { read
 const burningAt = (offset: { readonly x: number; readonly y: number }, health: number) => Game.System("Test/BurningAt", {
   queries: { enemies: Game.Query({ selection: { position: Game.Query.read(Position), health: Game.Query.write(Health), state: Game.Query.write(ElementState) }, with: [Enemy] }) }
 }, ({ queries }) => {
-  const { data } = queries.enemies
-  for (const entity of queries.enemies.each()) {
-    if (!at(data.position.get(entity), offset)) continue
-    data.health.update(entity, ({ max }) => ({ current: health, max }))
-    data.state.set(entity, { current: { id: "burning", remaining: 60, atk: 0, nextTick: 60, charges: false } })
+  for (const entity of matches(queries.enemies)) {
+    if (!at(queries.enemies.read(entity, "position"), offset)) continue
+    queries.enemies.update(entity, "health", ({ max }) => ({ current: health, max }))
+    queries.enemies.write(entity, "state", { current: { id: "burning", remaining: 60, atk: 0, nextTick: 60, charges: false } })
   }
 })
 
 /** Her dashes all spent, a long wait for the next. */
 const NoDashes = Game.System("Test/NoDashes", { queries: { player: Game.Query({ selection: { dash: Game.Query.write(Dash) }, with: [Player] }) } }, ({ queries }) => {
-  for (const entity of queries.player.each()) queries.player.data.dash.update(entity, (dash) => ({ ...dash, charges: 0, cooldown: 30 }))
+  for (const entity of matches(queries.player)) queries.player.update(entity, "dash", (dash) => ({ ...dash, charges: 0, cooldown: 30 }))
 })
 
-const Hurt = Game.Inspector("Test/Hurt", { queries: { player: Game.Query({ selection: { health: Game.Query.read(Health) }, with: [Player] }) } }, ({ queries }) => queries.player.data.health.get(queries.player.each()[0]!).current)
+const Hurt = Game.Inspector("Test/Hurt", { queries: { player: Game.Query({ selection: { health: Game.Query.read(Health) }, with: [Player] }) } }, ({ queries }) => queries.player.read(matches(queries.player)[0]!, "health").current)
 
 const relic = (id: RelicId, tier: 1 | 2 | 3 = 1) => ({ id, tier })
 
@@ -199,7 +199,7 @@ describe("relics in play", () => {
       const run = arena(build, [{ x: 150, y: 0 }], { x: 150, y: 0 }, { tuning: breakable, pointer: click(4) })
       // Its break bar a hair from full: the next blow breaks it.
       const Brink = Game.System("Test/Brink", { queries: { enemies: Game.Query({ selection: { poise: Game.Query.write(Poise) }, with: [Enemy] }) } }, ({ queries }) => {
-        for (const entity of queries.enemies.each()) queries.enemies.data.poise.set(entity, { current: 999.9, broken: 0, quiet: 0 })
+        for (const entity of matches(queries.enemies)) queries.enemies.write(entity, "poise", { current: 999.9, broken: 0, quiet: 0 })
       })
       expectOk(run.runtime.tick(Game.Schedule(Brink)))
       let rocks = 0
@@ -222,7 +222,7 @@ describe("relics in play", () => {
       const dry = arena({ character: "swordsman" }, [{ x: 80, y: 0 }], { x: 300, y: 0 }, { tuning: swiping })
       for (let step = 1; step < 300; step++) {
         dry.step()
-        if (dry.runtime.inspect(Hurt) < defaultTuning.characters.swordsman.stats.hp) return step
+        if (Inspector.run(dry.runtime, Hurt) < defaultTuning.characters.swordsman.stats.hp) return step
       }
       throw new Error("the swipe never landed")
     })()

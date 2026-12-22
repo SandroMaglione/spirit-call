@@ -5,6 +5,8 @@
  * into a crowd before the last blow, or stepped back from. The fuse burns at
  * the enemies' pace.
  */
+import * as Command from "@typeonce/ritmo/Command"
+import { matches } from "./matches.ts"
 import { blow, Burst, Death, Explosion, Game, Hitbox, RunScope, SlowMotion, Time, Tuning } from "../schema.ts"
 import type { Faction } from "../schema.ts"
 import { damageDealt } from "./build.ts"
@@ -14,7 +16,7 @@ import { enemyPace } from "./time.ts"
 export const ArmBursts = Game.System("Shooter/ArmBursts", {
   resources: { tuning: Game.System.readResource(Tuning) },
   events: { death: Game.System.readEvent(Death) },
-  commands: Game.System.commands(Game.System.spawns(Burst))
+  commands: Command.allow(Command.spawns(Burst))
 }, ({ resources, events, commands }) => {
   const tuning = resources.tuning.get()
   for (const death of events.death.all()) {
@@ -40,15 +42,14 @@ export const UpdateBursts = Game.System("Shooter/UpdateBursts", {
   queries: { bursts: Game.Query({ selection: { burst: Game.Query.write(Burst) } }) },
   resources: { time: Game.System.readResource(Time), slowMotion: Game.System.readResource(SlowMotion) },
   events: { explosion: Game.System.writeEvent(Explosion) },
-  commands: Game.System.commands(Game.System.spawns(Hitbox), Game.System.despawns(Burst))
+  commands: Command.allow(Command.spawns(Hitbox), Command.despawns(Burst))
 }, ({ queries, resources, events, commands }) => {
   const dt = resources.time.get().dt * enemyPace(resources.slowMotion.get())
-  const { data } = queries.bursts
-  for (const entity of queries.bursts.each()) {
-    const burst = data.burst.get(entity)
+  for (const entity of matches(queries.bursts)) {
+    const burst = queries.bursts.read(entity, "burst")
     const remaining = burst.remaining - dt
     if (remaining > 0) {
-      data.burst.set(entity, { ...burst, remaining })
+      queries.bursts.write(entity, "burst", { ...burst, remaining })
       continue
     }
     const area = { kind: "circle" as const, center: burst.at, radius: burst.radius }

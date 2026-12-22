@@ -1,3 +1,6 @@
+import * as Command from "@typeonce/ritmo/Command"
+import * as Inspector from "@typeonce/ritmo/Inspector"
+import { matches } from "../src/features/matches.ts"
 import { describe, expect, it } from "vitest"
 import type { Vec2 } from "@typeonce/ritmo-math/Vec2"
 
@@ -51,28 +54,26 @@ const World = Game.Inspector("Test/Elements", {
     pools: Game.Query({ selection: { ground: Game.Query.read(Ground) } })
   }
 }, ({ queries }) => {
-  const [player] = queries.player.each()
-  const { data } = queries.enemies
-  const you = queries.player.data
+  const [player] = matches(queries.player)
   return {
-    pools: queries.pools.each().map((entity) => queries.pools.data.ground.get(entity)),
-    enemies: queries.enemies.each().map((entity) => ({
-      id: entity.id,
-      position: data.position.get(entity),
-      health: data.health.get(entity).current,
-      state: data.state.get(entity).current,
-      stunned: data.stunned.get(entity).remaining,
-      disarmed: data.disarmed.get(entity).remaining,
-      winding: data.attacker.get(entity).area !== null,
-      knockback: data.knockback.get(entity)
+    pools: matches(queries.pools).map((entity) => queries.pools.read(entity, "ground")),
+    enemies: matches(queries.enemies).map((entity) => ({
+      id: entity,
+      position: queries.enemies.read(entity, "position"),
+      health: queries.enemies.read(entity, "health").current,
+      state: queries.enemies.read(entity, "state").current,
+      stunned: queries.enemies.read(entity, "stunned").remaining,
+      disarmed: queries.enemies.read(entity, "disarmed").remaining,
+      winding: queries.enemies.read(entity, "attacker").area !== null,
+      knockback: queries.enemies.read(entity, "knockback")
     })),
     player: {
-      health: you.health.get(player!).current,
-      state: you.state.get(player!).current,
-      energy: you.energy.get(player!).current,
-      invulnerable: you.invulnerable.get(player!).remaining,
-      stunned: you.stunned.get(player!).remaining,
-      knockback: you.knockback.get(player!)
+      health: queries.player.read(player!, "health").current,
+      state: queries.player.read(player!, "state").current,
+      energy: queries.player.read(player!, "energy").current,
+      invulnerable: queries.player.read(player!, "invulnerable").remaining,
+      stunned: queries.player.read(player!, "stunned").remaining,
+      knockback: queries.player.read(player!, "knockback")
     }
   }
 })
@@ -81,19 +82,18 @@ const World = Game.Inspector("Test/Elements", {
 const range = (dummies: ReadonlyArray<Vec2>, aim: Vec2, options: StartOptions = {}) => {
   const run = start({ ...options, pointer: [{ frame: 0, move: cursorAt(aim) }] })
   expectOk(run.runtime.tick(placeDummies(dummies, options.tuning)))
-  const world = () => run.runtime.inspect(World)
+  const world = () => Inspector.run(run.runtime, World)
   /** Puts the player, or the enemies (all, or the one at offset `at`), in `state`. */
   const putIn = (state: ActiveState | null, who: "player" | "enemies" | Vec2 = "enemies") => {
     const Put = Game.System("Test/PutInState", {
       queries: { bodies: Game.Query({ selection: { state: Game.Query.write(ElementState), position: Game.Query.read(Position), player: Game.Query.optional(Player) }, with: [Health] }) }
     }, ({ queries }) => {
-      const { data } = queries.bodies
-      for (const entity of queries.bodies.each()) {
-        const there = data.position.get(entity)
+      for (const entity of matches(queries.bodies)) {
+        const there = queries.bodies.read(entity, "position")
         const chosen = who === "player"
-          ? data.player.has(entity)
-          : who === "enemies" ? !data.player.has(entity) : !data.player.has(entity) && Math.hypot(there.x - center.x - who.x, there.y - center.y - who.y) < 1
-        if (chosen) data.state.set(entity, { current: state })
+          ? queries.bodies.read(entity, "player") !== undefined
+          : who === "enemies" ? queries.bodies.read(entity, "player") === undefined : queries.bodies.read(entity, "player") === undefined && Math.hypot(there.x - center.x - who.x, there.y - center.y - who.y) < 1
+        if (chosen) queries.bodies.write(entity, "state", { current: state })
       }
     })
     expectOk(run.runtime.tick(Game.Schedule(Put)))
@@ -104,13 +104,12 @@ const range = (dummies: ReadonlyArray<Vec2>, aim: Vec2, options: StartOptions = 
       queries: { bodies: Game.Query({ selection: { position: Game.Query.read(Position), player: Game.Query.optional(Player) }, with: [Health] }) },
       events: { damage: Game.System.writeEvent(Damage) }
     }, ({ queries, events }) => {
-      const { data } = queries.bodies
-      for (const entity of queries.bodies.each()) {
-        const there = data.position.get(entity)
-        const hit = at === "player" ? data.player.has(entity) : !data.player.has(entity) && Math.hypot(there.x - center.x - at.x, there.y - center.y - at.y) < 1
+      for (const entity of matches(queries.bodies)) {
+        const there = queries.bodies.read(entity, "position")
+        const hit = at === "player" ? queries.bodies.read(entity, "player") !== undefined : queries.bodies.read(entity, "player") === undefined && Math.hypot(there.x - center.x - at.x, there.y - center.y - at.y) < 1
         if (!hit) continue
         events.damage.emit({
-          target: Game.Entity.handle(entity.id, Health),
+          target: Game.Entity.handle(entity, Health),
           faction: at === "player" ? "enemy" : "player",
           direction,
           blow: blow({ damage, knockback: 0, element: element === null ? null : { id: element, atk: 100 } })
@@ -121,7 +120,7 @@ const range = (dummies: ReadonlyArray<Vec2>, aim: Vec2, options: StartOptions = 
   }
   /** Leaves pools of `element` at offsets from the player. */
   const pour = (pools: ReadonlyArray<{ readonly element: ElementId; readonly at: Vec2; readonly radius?: number; readonly seconds?: number }>) => {
-    const Pour = Game.System("Test/Pour", { commands: Game.System.commands(Game.System.spawns(Ground)) }, ({ commands }) => {
+    const Pour = Game.System("Test/Pour", { commands: Command.allow(Command.spawns(Ground)) }, ({ commands }) => {
       for (const pool of pools) {
         commands.spawnIn(RunScope, makeGround({ element: pool.element, radius: pool.radius ?? 80, seconds: pool.seconds ?? 5 }, { x: center.x + pool.at.x, y: center.y + pool.at.y }, 100, true))
       }
@@ -254,13 +253,13 @@ describe("states alone", () => {
         },
         events: { damage: Game.System.writeEvent(Damage) }
       }, ({ queries, events }) => {
-        const [player] = queries.player.each()
-        for (const entity of queries.enemies.each()) {
+        const [player] = matches(queries.player)
+        for (const entity of matches(queries.enemies)) {
           events.damage.emit({
-            target: Game.Entity.handle(entity.id, Health),
+            target: Game.Entity.handle(entity, Health),
             faction: "player",
             direction: { x: 1, y: 0 },
-            blow: blow({ damage: 100, knockback: 0, source: { attacker: Game.Entity.handle(player!.id, Position) } })
+            blow: blow({ damage: 100, knockback: 0, source: { attacker: Game.Entity.handle(player!, Position) } })
           })
         }
       })
@@ -309,7 +308,7 @@ describe("bursts", () => {
     expect(100_000 - run.dummy(struck).health).toBeCloseTo(1 + left, 0)
     expect(100_000 - run.dummy(near).health).toBeCloseTo(left * rules.bursts.burning.share, 0)
     expect(run.dummy(far).health).toBe(100_000)
-    expect(run.runtime.inspect(Reactions)).toEqual(["burning"])
+    expect(Inspector.run(run.runtime, Reactions)).toEqual(["burning"])
   })
 
   it("Splash: another element on a soaked body disarms it and those around, without stopping them", () => {
@@ -360,7 +359,7 @@ describe("bursts", () => {
     run.step(4)
     // The discharge struck the burning one, which burns on.
     expect(run.dummy(near).state?.id).toBe("burning")
-    expect(run.runtime.inspect(Reactions)).toEqual(["charged"])
+    expect(Inspector.run(run.runtime, Reactions)).toEqual(["charged"])
   })
 
   it("on the player a burst deals its damage, and never stops or launches her", () => {
@@ -374,7 +373,7 @@ describe("bursts", () => {
     expect(stunned).toBe(0)
     expect(Math.hypot(knockback.x, knockback.y)).toBe(0)
     // An enemy's burst is not the team's: nothing recorded.
-    expect(run.runtime.inspect(Reactions)).toEqual([])
+    expect(Inspector.run(run.runtime, Reactions)).toEqual([])
   })
 })
 
@@ -386,11 +385,10 @@ describe("cracked", () => {
   const breakable = () => tuningWith({ enemies: { dummy: { hp: 100_000, poise: 0.5 } } })
   const bar = 100_000 * 0.5
   const Bars = Game.Inspector("Test/Bars", { queries: { enemies: Game.Query({ selection: { position: Game.Query.read(Position), poise: Game.Query.read(Poise) }, with: [Enemy] }) } }, ({ queries }) =>
-    queries.enemies.each().map((entity) => {
-      const { data } = queries.enemies
-      return { x: data.position.get(entity).x - center.x, y: data.position.get(entity).y - center.y, filled: data.poise.get(entity).current }
+    matches(queries.enemies).map((entity) => {
+      return { x: queries.enemies.read(entity, "position").x - center.x, y: queries.enemies.read(entity, "position").y - center.y, filled: queries.enemies.read(entity, "poise").current }
     }))
-  const filled = (run: ReturnType<typeof range>, at: Vec2) => run.runtime.inspect(Bars).find((enemy) => Math.hypot(enemy.x - at.x, enemy.y - at.y) < 1)!.filled
+  const filled = (run: ReturnType<typeof range>, at: Vec2) => Inspector.run(run.runtime, Bars).find((enemy) => Math.hypot(enemy.x - at.x, enemy.y - at.y) < 1)!.filled
 
   it("fills the break bar faster: every blow counts half as much again", () => {
     const run = range([struck, far], { x: 200, y: 0 }, { tuning: breakable() })
@@ -416,7 +414,7 @@ describe("cracked", () => {
     expect(filled(run, struck)).toBeGreaterThanOrEqual(bar * rules.bursts.cracked.break)
     expect(rules.bursts.cracked.break).toBeGreaterThan(tuning.breaking.burst)
     expect(run.dummy(struck).state?.id).toBe("soaked")
-    expect(run.runtime.inspect(Reactions)).toEqual(["cracked"])
+    expect(Inspector.run(run.runtime, Reactions)).toEqual(["cracked"])
   })
 })
 
@@ -426,10 +424,9 @@ describe("swept", () => {
     const Drive = Game.System("Test/Drive", {
       queries: { enemies: Game.Query({ selection: { state: Game.Query.write(ElementState), knockback: Game.Query.write(Knockback) }, with: [Enemy] }) }
     }, ({ queries }) => {
-      const { data } = queries.enemies
-      for (const entity of queries.enemies.each()) {
-        data.state.set(entity, { current: state("swept") })
-        data.knockback.set(entity, push)
+      for (const entity of matches(queries.enemies)) {
+        queries.enemies.write(entity, "state", { current: state("swept") })
+        queries.enemies.write(entity, "knockback", push)
       }
     })
     expectOk(run.runtime.tick(Game.Schedule(Drive)))
@@ -444,7 +441,7 @@ describe("swept", () => {
     const [dummy] = run.world().enemies
     expect(dummy!.stunned).toBeGreaterThan(rules.swept.stunSeconds - 0.3)
     // The run notes it, once (discoveries count what a run set off).
-    expect(run.runtime.inspect(Reactions)).toEqual(["slam"])
+    expect(Inspector.run(run.runtime, Reactions)).toEqual(["slam"])
     run.step(steps(rules.swept.stunSeconds))
     expect(run.world().enemies[0]!.stunned).toBe(0)
   })
@@ -458,12 +455,12 @@ describe("swept", () => {
 
   it("leaves a stunned enemy's attack on hold", () => {
     const run = range([], { x: 200, y: 0 })
-    const Spawn = Game.System("Test/SpawnChaser", { commands: Game.System.commands(Game.System.spawns(Enemy, ...EnemyOptionalParts)) }, ({ commands }) => {
+    const Spawn = Game.System("Test/SpawnChaser", { commands: Command.allow(Command.spawns(Enemy, ...EnemyOptionalParts)) }, ({ commands }) => {
       commands.spawnIn(RunScope, makeEnemy(tuning, "chaser", { x: center.x + 200, y: center.y }))
     })
     expectOk(run.runtime.tick(Game.Schedule(Spawn, Game.Schedule.applyDeferred())))
     const Stun = Game.System("Test/Stun", { queries: { enemies: Game.Query({ selection: { stunned: Game.Query.write(Stunned) }, with: [Enemy] }) } }, ({ queries }) => {
-      for (const entity of queries.enemies.each()) queries.enemies.data.stunned.set(entity, { remaining: 1 })
+      for (const entity of matches(queries.enemies)) queries.enemies.write(entity, "stunned", { remaining: 1 })
     })
     expectOk(run.runtime.tick(Game.Schedule(Stun)))
     run.step(30)
@@ -473,7 +470,7 @@ describe("swept", () => {
 
   it("cuts a disarmed enemy's windup and starts no attack, while it still moves; armed again, it attacks", () => {
     const run = range([], { x: 200, y: 0 })
-    const Spawn = Game.System("Test/SpawnChaser", { commands: Game.System.commands(Game.System.spawns(Enemy, ...EnemyOptionalParts)) }, ({ commands }) => {
+    const Spawn = Game.System("Test/SpawnChaser", { commands: Command.allow(Command.spawns(Enemy, ...EnemyOptionalParts)) }, ({ commands }) => {
       commands.spawnIn(RunScope, makeEnemy(tuning, "chaser", { x: center.x + 70, y: center.y }))
     })
     expectOk(run.runtime.tick(Game.Schedule(Spawn, Game.Schedule.applyDeferred())))
@@ -487,7 +484,7 @@ describe("swept", () => {
     }
     expect(windsUp(6)).toBe(true)
     const Disarm = Game.System("Test/Disarm", { queries: { enemies: Game.Query({ selection: { disarmed: Game.Query.write(Disarmed) }, with: [Enemy] }) } }, ({ queries }) => {
-      for (const entity of queries.enemies.each()) queries.enemies.data.disarmed.set(entity, { remaining: 1 })
+      for (const entity of matches(queries.enemies)) queries.enemies.write(entity, "disarmed", { remaining: 1 })
     })
     expectOk(run.runtime.tick(Game.Schedule(Disarm)))
     const before = run.world().enemies[0]!.position
@@ -525,7 +522,7 @@ describe("ground", () => {
   it("leaves a body that is invulnerable (dashing) alone", () => {
     const run = range([], { x: 300, y: 0 })
     const Shield = Game.System("Test/Invulnerable", { queries: { player: Game.Query({ selection: { invulnerable: Game.Query.write(Invulnerable) }, with: [Player] }) } }, ({ queries }) => {
-      for (const entity of queries.player.each()) queries.player.data.invulnerable.set(entity, { remaining: 1 })
+      for (const entity of matches(queries.player)) queries.player.write(entity, "invulnerable", { remaining: 1 })
     })
     expectOk(run.runtime.tick(Game.Schedule(Shield)))
     run.pour([{ element: "fire", at: { x: 0, y: 0 } }])
@@ -539,7 +536,7 @@ describe("ground", () => {
     run.pour([{ element: "water", at: { x: 0, y: 0 } }])
     run.step(2)
     expect(run.world().player.state?.id).toBe("burning")
-    expect(run.runtime.inspect(Reactions)).toEqual([])
+    expect(Inspector.run(run.runtime, Reactions)).toEqual([])
   })
 
   it("the newer pool puts out an older one of another element where they meet, and only there", () => {

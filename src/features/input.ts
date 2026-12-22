@@ -3,6 +3,7 @@
  * snapshots are captured into resources once per fixed step, then turned
  * into world-space intent (`Controls`) that gameplay systems read.
  */
+import { matches } from "./matches.ts"
 import { Clock } from "@typeonce/ritmo"
 import { InputCapture } from "@typeonce/ritmo-browser"
 import { length, normalizeOr, scale, zero, type Vec2 } from "@typeonce/ritmo-math/Vec2"
@@ -109,15 +110,20 @@ export const ResolveControls = Game.System("Shooter/ResolveControls", {
   const touch = resources.touch.get()
   const previous = resources.controls.get()
   const device = touchUsed(touch) ? "touch" : desktopUsed(keys, pointer) ? "desktop" : previous.device
-  const [field] = queries.player.each()
-  const fieldSlot = (field === undefined ? undefined : queries.player.data.member.get(field).slot) ?? null
+  const [field] = matches(queries.player)
+  const fieldSlot = (field === undefined ? undefined : queries.player.read(field, "member").slot) ?? null
   const party = (controls: ControlsValue) => withParty(controls, previous, resources.party.get(), fieldSlot)
   if (device === "touch") {
     const player = field
-    const enemies = queries.enemies.each().map((entity) => ({ id: entity.id, position: queries.enemies.data.position.get(entity), radius: queries.enemies.data.hurtbox.get(entity).radius }))
+    const enemies = matches(queries.enemies).map((entity) => ({ id: entity, position: queries.enemies.read(entity, "position"), radius: queries.enemies.read(entity, "hurtbox").radius }))
     const state = player === undefined
       ? undefined
-      : { position: queries.player.data.position.get(player), aim: queries.player.data.aim.get(player), skills: queries.player.data.skills.get(player), attack: attackOf(resources.tuning.get(), queries.player.data.basicAttack.get(player).attack) }
+      : {
+        position: queries.player.read(player, "position"),
+        aim: queries.player.read(player, "aim"),
+        skills: queries.player.read(player, "skills"),
+        attack: attackOf(resources.tuning.get(), queries.player.read(player, "basicAttack").attack)
+      }
     resources.controls.set(party(resolveTouch(touch, previous, state, enemies, resources.tuning.get(), resources.options.get().aimAssist)))
     return
   }

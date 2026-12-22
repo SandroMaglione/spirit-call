@@ -1,3 +1,6 @@
+import * as Events from "@typeonce/ritmo/Events"
+import * as Inspector from "@typeonce/ritmo/Inspector"
+import { matches } from "../src/features/matches.ts"
 import { describe, expect, it } from "vitest"
 
 import { defaultTuning } from "../src/config/tuning.ts"
@@ -15,8 +18,8 @@ const Field = Game.Inspector("Test/RankField", {
   resources: { waves: Game.System.readResource(Waves) }
 }, ({ queries, resources }) => ({
   wave: resources.waves.get().number,
-  pending: queries.pending.each().length,
-  enemies: queries.enemies.each().map((entity) => ({ kind: queries.enemies.data.enemy.get(entity).kind, elite: queries.enemies.data.elite.get(entity)?.element ?? null, shield: queries.enemies.data.shield.has(entity) }))
+  pending: queries.pending.count(),
+  enemies: matches(queries.enemies).map((entity) => ({ kind: queries.enemies.read(entity, "enemy").kind, elite: queries.enemies.read(entity, "elite")?.element ?? null, shield: queries.enemies.read(entity, "shield") !== undefined }))
 }))
 
 /** The ranks: every quest played again, harder, opening along the main line and their own replay (see docs/quests.md, "Ranks"). */
@@ -53,8 +56,8 @@ describe("ranks", () => {
 
   it("enter the arena with the rank's twist: the first wave's leader shielded, the second's an elite too", () => {
     const run = start({ flow: "Menu", waves: true })
-    run.runtime.send(UiRequest, { kind: "start", team: [{ character: "swordsman" }], challenge: "firstBlood", enemyLevel: 25, twist: rankTwist(defaultTuning, "firstBlood", 3) })
-    const field = () => run.runtime.inspect(Field)
+    Events.send(run.runtime, UiRequest, { kind: "start", team: [{ character: "swordsman" }], challenge: "firstBlood", enemyLevel: 25, twist: rankTwist(defaultTuning, "firstBlood", 3) })
+    const field = () => Inspector.run(run.runtime, Field)
     for (let step = 0; step < steps(10) && !(field().wave === 1 && field().pending === 0 && field().enemies.length > 0); step++) run.step()
     expect(field().enemies.filter((enemy) => enemy.shield)).toHaveLength(1)
     expect(field().enemies.filter((enemy) => enemy.elite !== null)).toHaveLength(0)

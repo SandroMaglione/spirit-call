@@ -1,3 +1,5 @@
+import * as Inspector from "@typeonce/ritmo/Inspector"
+import { matches } from "../src/features/matches.ts"
 import { describe, expect, it } from "vitest"
 import { distance } from "@typeonce/ritmo-math/Vec2"
 
@@ -47,7 +49,7 @@ describe("a character's weight", () => {
 
 describe("a character's impact", () => {
   const Bars = Game.Inspector("Test/BodyBars", { queries: { enemies: Game.Query({ selection: { poise: Game.Query.read(Poise) }, with: [Enemy] }) } }, ({ queries }) =>
-    queries.enemies.each().map((entity) => queries.enemies.data.poise.get(entity).current))
+    matches(queries.enemies).map((entity) => queries.enemies.read(entity, "poise").current))
   /** One slash of the Swordsman's, at `impact`, on a sturdy dummy with a break bar: how much of the bar it filled. */
   const filledBy = (impact: number) => {
     const tuning: Tuning = tuningWith({ enemies: { dummy: { hp: 100_000, poise: 0.5 } }, characters: { swordsman: { impact } } })
@@ -55,7 +57,7 @@ describe("a character's impact", () => {
     const run = start({ tuning, pointer: [{ frame: 0, move: cursorAt(target), press: ["primary"], release: ["primary"] }] })
     expectOk(run.runtime.tick(placeDummies([target], tuning)))
     run.step(6)
-    return run.runtime.inspect(Bars)[0]!
+    return Inspector.run(run.runtime, Bars)[0]!
   }
 
   it("scales how much her blows fill a break bar", () => {

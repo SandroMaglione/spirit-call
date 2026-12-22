@@ -3,6 +3,8 @@
  * moment while she stands rooted, then stone plates for the team, each
  * taking an enemy blow whole and shattering around whoever wears it.
  */
+import * as Inspector from "@typeonce/ritmo/Inspector"
+import { matches } from "../src/features/matches.ts"
 import { describe, expect, it } from "vitest"
 import type { Vec2 } from "@typeonce/ritmo-math/Vec2"
 
@@ -15,7 +17,7 @@ const effect = defaultTuning.skills.stoneGuard.effect
 const bastion = { character: "bastion" } as const
 const raise = (frame: number) => ({ frame, press: ["ultimate" as const], release: ["ultimate" as const] })
 const FillEnergy = Game.System("Test/FillEnergy", { queries: { player: Game.Query({ selection: { energy: Game.Query.write(Energy) }, with: [Player] }) } }, ({ queries }) => {
-  for (const entity of queries.player.each()) queries.player.data.energy.set(entity, { current: defaultTuning.energy.max })
+  for (const entity of matches(queries.player)) queries.player.write(entity, "energy", { current: defaultTuning.energy.max })
 })
 
 const World = Game.Inspector("Test/Guard", {
@@ -25,16 +27,16 @@ const World = Game.Inspector("Test/Guard", {
   },
   resources: { guard: Game.System.readResource(Guard) }
 }, ({ queries, resources }) => {
-  const [player] = queries.player.each()
+  const [player] = matches(queries.player)
   return {
     plates: resources.guard.get().plates,
-    player: { position: queries.player.data.position.get(player!), health: queries.player.data.health.get(player!).current, invulnerable: queries.player.data.invulnerable.get(player!).remaining },
-    enemies: queries.enemies.each().map((entity) => ({
-      offset: { x: queries.enemies.data.position.get(entity).x - center.x, y: queries.enemies.data.position.get(entity).y - center.y },
-      state: queries.enemies.data.state.get(entity).current?.id ?? null,
-      knockback: queries.enemies.data.knockback.get(entity),
-      poise: queries.enemies.data.poise.get(entity).current,
-      health: queries.enemies.data.health.get(entity).current
+    player: { position: queries.player.read(player!, "position"), health: queries.player.read(player!, "health").current, invulnerable: queries.player.read(player!, "invulnerable").remaining },
+    enemies: matches(queries.enemies).map((entity) => ({
+      offset: { x: queries.enemies.read(entity, "position").x - center.x, y: queries.enemies.read(entity, "position").y - center.y },
+      state: queries.enemies.read(entity, "state").current?.id ?? null,
+      knockback: queries.enemies.read(entity, "knockback"),
+      poise: queries.enemies.read(entity, "poise").current,
+      health: queries.enemies.read(entity, "health").current
     }))
   }
 })
@@ -45,7 +47,7 @@ const field = (dummies: ReadonlyArray<Vec2>, options: StartOptions = {}) => {
   const run = start({ tuning, build: bastion, pointer: [{ frame: 0, move: cursorAt({ x: 200, y: 0 }) }], ...options })
   expectOk(run.runtime.tick(placeDummies(dummies, tuning)))
   expectOk(run.runtime.tick(Game.Schedule(FillEnergy)))
-  const world = () => run.runtime.inspect(World)
+  const world = () => Inspector.run(run.runtime, World)
   /** A blow on the player from the dummy at `from` (its attacker), or from no one; `periodic`: a burn. */
   const strike = (from: Vec2 | null, damage: number, periodic = false) => {
     const Strike = Game.System("Test/StrikePlayer", {
@@ -55,13 +57,13 @@ const field = (dummies: ReadonlyArray<Vec2>, options: StartOptions = {}) => {
       },
       events: { damage: Game.System.writeEvent(Damage) }
     }, ({ queries, events }) => {
-      const attacker = from === null ? undefined : queries.enemies.each().find((entity) => Math.hypot(queries.enemies.data.position.get(entity).x - center.x - from.x, queries.enemies.data.position.get(entity).y - center.y - from.y) < 1)
-      for (const entity of queries.player.each()) {
+      const attacker = from === null ? undefined : matches(queries.enemies).find((entity) => Math.hypot(queries.enemies.read(entity, "position").x - center.x - from.x, queries.enemies.read(entity, "position").y - center.y - from.y) < 1)
+      for (const entity of matches(queries.player)) {
         events.damage.emit({
-          target: Game.Entity.handle(entity.id, Health),
+          target: Game.Entity.handle(entity, Health),
           faction: periodic ? null : "enemy",
           direction: { x: -1, y: 0 },
-          blow: blow({ damage, knockback: 300, periodic, ...(attacker === undefined ? {} : { source: { attacker: Game.Entity.handle(attacker.id, Position) } }) })
+          blow: blow({ damage, knockback: 300, periodic, ...(attacker === undefined ? {} : { source: { attacker: Game.Entity.handle(attacker, Position) } }) })
         })
       }
     })

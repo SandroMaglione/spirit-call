@@ -15,6 +15,8 @@
  * immune body takes the damage but not the state, and no burst takes hold
  * of it.
  */
+import * as Command from "@typeonce/ritmo/Command"
+import { matches } from "./matches.ts"
 import { normalizeOr, subtract, type Vec2 } from "@typeonce/ritmo-math/Vec2"
 import * as Ops from "@typeonce/ritmo/Ops"
 import type { Tuning as TuningValue } from "../config/tuning.ts"
@@ -124,13 +126,12 @@ export const TickStates = Game.System("Shooter/TickStates", {
   const tuning = resources.tuning.get()
   const dt = resources.time.get().dt
   const rules = tuning.elements.burning
-  const all = queries.bodies.each()
-  const { data } = queries.bodies
+  const all = matches(queries.bodies)
 
   // Run every state down, burning as it goes.
   const fires: Array<{ readonly x: number; readonly y: number; readonly r: number; readonly enemy: boolean; readonly state: ActiveState }> = []
   for (const entity of all) {
-    const current = data.state.get(entity).current
+    const current = queries.bodies.read(entity, "state").current
     if (current === null) continue
     const remaining = current.remaining - dt
     let nextTick = current.nextTick
@@ -138,7 +139,7 @@ export const TickStates = Game.System("Shooter/TickStates", {
       nextTick -= dt
       if (nextTick <= 1e-9) {
         events.damage.emit({
-          target: Game.Entity.handle(entity.id, Health),
+          target: Game.Entity.handle(entity, Health),
           faction: null,
           direction: { x: 0, y: 0 },
           blow: blow({ damage: burnDps(tuning, current.atk) * rules.tick, knockback: 0, charges: current.charges, element: { id: "fire", atk: 0 }, periodic: true })
@@ -149,25 +150,25 @@ export const TickStates = Game.System("Shooter/TickStates", {
       nextTick = Math.max(0, nextTick - dt)
     }
     const next = remaining <= 0 ? null : { ...current, remaining, nextTick }
-    data.state.set(entity, { current: next })
+    queries.bodies.write(entity, "state", { current: next })
     if (next?.id === "burning") {
-      const position = data.position.get(entity)
-      const body = data.body.get(entity)
-      if (position !== undefined && body !== undefined) fires.push({ x: position.x, y: position.y, r: body.radius, enemy: data.enemy.has(entity), state: next })
+      const position = queries.bodies.read(entity, "position")
+      const body = queries.bodies.read(entity, "body")
+      if (position !== undefined && body !== undefined) fires.push({ x: position.x, y: position.y, r: body.radius, enemy: queries.bodies.read(entity, "enemy") !== undefined, state: next })
     }
   }
 
   // Fire spreads to the bodies of its side in no state burning ones touch (unless they are immune to it).
   if (fires.length === 0) return
   for (const entity of all) {
-    const position = data.position.get(entity)
-    const body = data.body.get(entity)
-    if (position === undefined || body === undefined || data.state.get(entity).current !== null) continue
-    if (durationFactor(tuning, data.affinities.get(entity).fire) <= 0) continue
+    const position = queries.bodies.read(entity, "position")
+    const body = queries.bodies.read(entity, "body")
+    if (position === undefined || body === undefined || queries.bodies.read(entity, "state").current !== null) continue
+    if (durationFactor(tuning, queries.bodies.read(entity, "affinities").fire) <= 0) continue
     const r = body.radius
-    const fire = fires.find((other) => other.enemy === data.enemy.has(entity) && (other.x - position.x) ** 2 + (other.y - position.y) ** 2 <= (other.r + r + rules.contact) ** 2)
+    const fire = fires.find((other) => other.enemy === (queries.bodies.read(entity, "enemy") !== undefined) && (other.x - position.x) ** 2 + (other.y - position.y) ** 2 <= (other.r + r + rules.contact) ** 2)
     if (fire === undefined) continue
-    data.state.set(entity, { current: { ...fire.state, nextTick: rules.tick } })
+    queries.bodies.write(entity, "state", { current: { ...fire.state, nextTick: rules.tick } })
     events.reaction.emit({ at: position, kind: "apply", state: "burning", faction: null })
   }
 })
@@ -217,49 +218,48 @@ export const ApplyStateBursts = Game.System("Shooter/ApplyStateBursts", {
     reaction: Game.System.writeEvent(Reaction),
     zap: Game.System.writeEvent(Zap)
   },
-  commands: Game.System.commands(Game.System.despawns(StateBurst))
+  commands: Command.allow(Command.despawns(StateBurst))
 }, ({ queries, resources, events, commands }) => {
-  const pending = queries.bursts.each()
+  const pending = matches(queries.bursts)
   if (pending.length === 0) return
   for (const entity of pending) commands.despawn(entity)
-  const bursts = pending.map((entity) => queries.bursts.data.burst.get(entity))
+  const bursts = pending.map((entity) => queries.bursts.read(entity, "burst"))
   const tuning = resources.tuning.get()
   const rules = tuning.elements.bursts
-  const bodies = queries.bodies.each()
-  const { data } = queries.bodies
+  const bodies = matches(queries.bodies)
   for (const burst of bursts) {
     const { state, at, side } = burst
     const reach = rules[state.id].radius
     const by: Faction = side === "enemy" ? "player" : "enemy"
     // The bodies of its side in reach, nearest first (the struck one is at the center).
     const around = bodies
-      .filter((body) => data.hurtbox.get(body).faction === side && (data.player.has(body) || !((data.invulnerable.get(body)?.remaining ?? 0) > 0)))
-      .map((body) => ({ body, gap: Ops.hypot(data.position.get(body).x - at.x, data.position.get(body).y - at.y) - data.hurtbox.get(body).radius }))
+      .filter((body) => queries.bodies.read(body, "hurtbox").faction === side && (queries.bodies.read(body, "player") !== undefined || !((queries.bodies.read(body, "invulnerable")?.remaining ?? 0) > 0)))
+      .map((body) => ({ body, gap: Ops.hypot(queries.bodies.read(body, "position").x - at.x, queries.bodies.read(body, "position").y - at.y) - queries.bodies.read(body, "hurtbox").radius }))
       .filter(({ gap }) => gap <= reach)
       .sort((left, right) => left.gap - right.gap)
     // On the team a burst is part of the blow that set it off: it lands through the moment she is untouchable after it, as a burn does.
     const deal = (target: (typeof bodies)[number], damage: number, direction: Vec2) => {
       if (damage <= 0) return
-      const struck = data.player.has(target) ? blow({ damage, knockback: 0, periodic: true }) : blow({ damage, knockback: 0, heavy: true })
-      events.damage.emit({ target: Game.Entity.handle(target.id, Health), faction: by, direction, blow: struck })
+      const struck = queries.bodies.read(target, "player") !== undefined ? blow({ damage, knockback: 0, periodic: true }) : blow({ damage, knockback: 0, heavy: true })
+      events.damage.emit({ target: Game.Entity.handle(target, Health), faction: by, direction, blow: struck })
     }
     // Whether the burst may take hold of `target` (stop, stun, push it): never the team, never a body immune to it.
     const takes = (target: (typeof bodies)[number]) =>
-      !data.player.has(target) && durationFactor(tuning, data.affinities.get(target)[elementOf(state.id)]) > 0
+      queries.bodies.read(target, "player") === undefined && durationFactor(tuning, queries.bodies.read(target, "affinities")[elementOf(state.id)]) > 0
     const stun = (target: (typeof bodies)[number], seconds: number) => {
       if (!takes(target) || seconds <= 0) return
-      data.stunned.update(target, ({ remaining }) => ({ remaining: Math.max(remaining, seconds) }))
+      queries.bodies.update(target, "stunned", ({ remaining }) => ({ remaining: Math.max(remaining, seconds) }))
     }
     const disarm = (target: (typeof bodies)[number], seconds: number) => {
       if (!takes(target) || seconds <= 0) return
-      data.disarmed.update(target, ({ remaining }) => ({ remaining: Math.max(remaining, seconds) }))
+      queries.bodies.update(target, "disarmed", ({ remaining }) => ({ remaining: Math.max(remaining, seconds) }))
     }
     const away = (target: (typeof bodies)[number]) =>
-      target.id === burst.target ? burst.direction : normalizeOr(subtract(data.position.get(target), at), burst.direction)
+      target === burst.target ? burst.direction : normalizeOr(subtract(queries.bodies.read(target, "position"), at), burst.direction)
     switch (state.id) {
       case "burning": {
         const left = burnDps(tuning, state.atk) * Math.max(0, state.remaining)
-        for (const { body } of around) deal(body, body.id === burst.target ? left : left * rules.burning.share, away(body))
+        for (const { body } of around) deal(body, body === burst.target ? left : left * rules.burning.share, away(body))
         break
       }
       case "soaked": {
@@ -272,7 +272,7 @@ export const ApplyStateBursts = Game.System("Shooter/ApplyStateBursts", {
       case "charged": {
         const struck = around.slice(0, rules.charged.strikes)
         for (const { body } of struck) deal(body, (state.atk * rules.charged.power) / 100, away(body))
-        if (struck.length > 0) events.zap.emit({ path: [at, ...struck.map(({ body }) => data.position.get(body))], heal: false })
+        if (struck.length > 0) events.zap.emit({ path: [at, ...struck.map(({ body }) => queries.bodies.read(body, "position"))], heal: false })
         break
       }
       case "swept": {
@@ -280,16 +280,16 @@ export const ApplyStateBursts = Game.System("Shooter/ApplyStateBursts", {
           const direction = away(body)
           deal(body, (state.atk * rules.swept.power) / 100, direction)
           if (!takes(body)) continue
-          const enemy = data.enemy.get(body)
+          const enemy = queries.bodies.read(body, "enemy")
           const push = rules.swept.knockback * knockbackTaken(tuning, enemy?.kind, enemy !== undefined && enemy.champion)
-          data.knockback.update(body, (current) => ({ x: current.x + direction.x * push, y: current.y + direction.y * push }))
+          queries.bodies.update(body, "knockback", (current) => ({ x: current.x + direction.x * push, y: current.y + direction.y * push }))
           stun(body, rules.swept.stun)
         }
         break
       }
       case "cracked": {
         const struck = (state.atk * rules.cracked.power) / 100
-        for (const { body } of around) deal(body, body.id === burst.target ? struck : struck * rules.cracked.share, away(body))
+        for (const { body } of around) deal(body, body === burst.target ? struck : struck * rules.cracked.share, away(body))
         break
       }
     }
@@ -307,33 +307,32 @@ export const ArcCharges = Game.System("Shooter/ArcCharges", {
   queries: { bodies: Reachable, arcs: Game.Query({ selection: { arc: Game.Query.read(Arc) } }) },
   resources: { tuning: Game.System.readResource(Tuning) },
   events: { damage: Game.System.writeEvent(Damage), zap: Game.System.writeEvent(Zap), reaction: Game.System.writeEvent(Reaction) },
-  commands: Game.System.commands(Game.System.despawns(Arc))
+  commands: Command.allow(Command.despawns(Arc))
 }, ({ queries, resources, events, commands }) => {
-  const pending = queries.arcs.each()
+  const pending = matches(queries.arcs)
   if (pending.length === 0) return
   for (const entity of pending) commands.despawn(entity)
-  const arcs = pending.map((entity) => queries.arcs.data.arc.get(entity))
+  const arcs = pending.map((entity) => queries.arcs.read(entity, "arc"))
   const range = resources.tuning.get().elements.charged.arcRange
-  const bodies = queries.bodies.each()
-  const { data } = queries.bodies
+  const bodies = matches(queries.bodies)
   for (const arc of arcs) {
     let next: (typeof bodies)[number] | undefined
     let nearest = Infinity
     for (const body of bodies) {
-      if (body.id === arc.from || data.hurtbox.get(body).faction !== arc.side) continue
-      const invulnerable = data.invulnerable.get(body)
+      if (body === arc.from || queries.bodies.read(body, "hurtbox").faction !== arc.side) continue
+      const invulnerable = queries.bodies.read(body, "invulnerable")
       if (invulnerable !== undefined && invulnerable.remaining > 0) continue
-      const there = data.position.get(body)
-      const gap = Ops.hypot(there.x - arc.at.x, there.y - arc.at.y) - data.hurtbox.get(body).radius
+      const there = queries.bodies.read(body, "position")
+      const gap = Ops.hypot(there.x - arc.at.x, there.y - arc.at.y) - queries.bodies.read(body, "hurtbox").radius
       if (gap <= range && gap < nearest) {
         next = body
         nearest = gap
       }
     }
     if (next === undefined) continue
-    const there = data.position.get(next)
+    const there = queries.bodies.read(next, "position")
     events.damage.emit({
-      target: Game.Entity.handle(next.id, Health),
+      target: Game.Entity.handle(next, Health),
       faction: arc.by,
       direction: normalizeOr(subtract(there, arc.at), { x: 0, y: 0 }),
       blow: blow({ damage: arc.damage, knockback: 0, charges: false, element: { id: "thunder", atk: arc.atk }, arc: true })

@@ -1,3 +1,6 @@
+import * as Events from "@typeonce/ritmo/Events"
+import * as Inspector from "@typeonce/ritmo/Inspector"
+import { matches } from "../src/features/matches.ts"
 import { describe, expect, it } from "vitest"
 
 import { defaultTuning } from "../src/config/tuning.ts"
@@ -12,20 +15,20 @@ const Screen = Game.Inspector("Test/Screen", {
   queries: { player: Game.Query({ selection: { stats: Game.Query.read(CombatStats) }, with: [Player] }) },
   resources: { team: Game.System.readResource(Team), challenge: Game.System.readResource(Challenge) }
 }, ({ queries, resources }) => ({
-  stats: queries.player.each().map((entity) => queries.player.data.stats.get(entity))[0],
+  stats: matches(queries.player).map((entity) => queries.player.read(entity, "stats"))[0],
   team: resources.team.get(),
   challenge: resources.challenge.get()
 }))
 
-const flowOf = (run: ReturnType<typeof start>) => run.runtime.inspect(ReadFlow)
+const flowOf = (run: ReturnType<typeof start>) => Inspector.run(run.runtime, ReadFlow)
 
 describe("menu requests", () => {
   it("enter the arena from the menu with the chosen team and challenge, in a fresh run, the first one on the field", () => {
     const run = start({ flow: "Menu" })
     const team = [{ character: "gunner" as const }, { character: "swordsman" as const }]
-    run.runtime.send(UiRequest, { kind: "start", team, challenge: "crossfire", enemyLevel: 1 })
+    Events.send(run.runtime, UiRequest, { kind: "start", team, challenge: "crossfire", enemyLevel: 1 })
     run.step()
-    const screen = run.runtime.inspect(Screen)
+    const screen = Inspector.run(run.runtime, Screen)
     expect(flowOf(run)).toBe("Playing")
     expect(screen.team).toEqual(team)
     expect(screen.challenge).toBe("crossfire")
@@ -34,8 +37,8 @@ describe("menu requests", () => {
 
   it("retry and back to the menu only from the results screen; start again from the menu", () => {
     const run = start({ waves: true })
-    run.runtime.send(UiRequest, { kind: "menu" })
-    run.runtime.send(UiRequest, { kind: "retry" })
+    Events.send(run.runtime, UiRequest, { kind: "menu" })
+    Events.send(run.runtime, UiRequest, { kind: "retry" })
     run.step()
     expect(flowOf(run)).toBe("Playing")
 
@@ -46,14 +49,14 @@ describe("menu requests", () => {
     expectOk(run.runtime.tick(Game.Schedule(Complete)))
     run.step()
     expect(flowOf(run)).toBe("Cleared")
-    run.runtime.send(UiRequest, { kind: "menu" })
+    Events.send(run.runtime, UiRequest, { kind: "menu" })
     run.step()
     expect(flowOf(run)).toBe("Menu")
 
-    run.runtime.send(UiRequest, { kind: "start", team: [{ character: "swordsman" }], challenge: "swarm", enemyLevel: 1 })
+    Events.send(run.runtime, UiRequest, { kind: "start", team: [{ character: "swordsman" }], challenge: "swarm", enemyLevel: 1 })
     run.step()
     expect(flowOf(run)).toBe("Playing")
-    expect(run.runtime.inspect(Screen).challenge).toBe("swarm")
+    expect(Inspector.run(run.runtime, Screen).challenge).toBe("swarm")
   })
 })
 
@@ -69,62 +72,62 @@ describe("the in-game menu", () => {
     })
     const timers = Game.Inspector("Test/PauseTimers", { resources: { time: Game.System.readResource(Time), hit: Game.System.readResource(HitStop), slow: Game.System.readResource(SlowMotion) } }, ({ resources }) => ({ time: resources.time.get(), hit: resources.hit.get(), slow: resources.slow.get() }))
     const run = start({ waves: true })
-    run.runtime.send(UiRequest, { kind: "pause" })
+    Events.send(run.runtime, UiRequest, { kind: "pause" })
     run.step()
     expectOk(run.runtime.tick(Game.Schedule(seed)))
-    const at = run.runtime.inspect(timers)
+    const at = Inspector.run(run.runtime, timers)
     run.step(120)
-    expect(run.runtime.inspect(timers)).toEqual({ ...at, time: { ...at.time, dt: 0 } })
-    run.runtime.send(UiRequest, { kind: "resume" })
+    expect(Inspector.run(run.runtime, timers)).toEqual({ ...at, time: { ...at.time, dt: 0 } })
+    Events.send(run.runtime, UiRequest, { kind: "resume" })
     run.step(2)
-    expect(run.runtime.inspect(timers).time.step).toBeGreaterThan(at.time.step)
-    expect(run.runtime.inspect(timers).slow.remaining).toBeLessThan(at.slow.remaining)
+    expect(Inspector.run(run.runtime, timers).time.step).toBeGreaterThan(at.time.step)
+    expect(Inspector.run(run.runtime, timers).slow.remaining).toBeLessThan(at.slow.remaining)
   })
   it("pauses a run going on: the world stands still until it resumes", () => {
     const run = start({ waves: true })
     run.step(10)
-    run.runtime.send(UiRequest, { kind: "pause" })
+    Events.send(run.runtime, UiRequest, { kind: "pause" })
     run.step()
-    const at = run.runtime.inspect(Pause)
+    const at = Inspector.run(run.runtime, Pause)
     expect(at.paused).toBe(true)
     run.step(60)
-    expect(run.runtime.inspect(Pause)).toEqual(at)
+    expect(Inspector.run(run.runtime, Pause)).toEqual(at)
     expect(flowOf(run)).toBe("Playing")
 
-    run.runtime.send(UiRequest, { kind: "resume" })
+    Events.send(run.runtime, UiRequest, { kind: "resume" })
     run.step(30)
-    expect(run.runtime.inspect(Pause).paused).toBe(false)
-    expect(run.runtime.inspect(Pause).time).toBeGreaterThan(at.time)
+    expect(Inspector.run(run.runtime, Pause).paused).toBe(false)
+    expect(Inspector.run(run.runtime, Pause).time).toBeGreaterThan(at.time)
   })
 
   it("restarts the run, or leaves it for the menu, only once paused", () => {
     const run = start({ waves: true })
     run.step(60)
-    run.runtime.send(UiRequest, { kind: "pause" })
+    Events.send(run.runtime, UiRequest, { kind: "pause" })
     run.step()
-    run.runtime.send(UiRequest, { kind: "retry" })
+    Events.send(run.runtime, UiRequest, { kind: "retry" })
     run.step()
     expect(flowOf(run)).toBe("Playing")
-    expect(run.runtime.inspect(Pause)).toEqual({ paused: false, time: 0 })
+    expect(Inspector.run(run.runtime, Pause)).toEqual({ paused: false, time: 0 })
 
-    run.runtime.send(UiRequest, { kind: "pause" })
+    Events.send(run.runtime, UiRequest, { kind: "pause" })
     run.step()
-    run.runtime.send(UiRequest, { kind: "menu" })
+    Events.send(run.runtime, UiRequest, { kind: "menu" })
     run.step()
     expect(flowOf(run)).toBe("Menu")
-    expect(run.runtime.inspect(Pause).paused).toBe(false)
+    expect(Inspector.run(run.runtime, Pause).paused).toBe(false)
     // Nothing to pause on the menu.
-    run.runtime.send(UiRequest, { kind: "pause" })
+    Events.send(run.runtime, UiRequest, { kind: "pause" })
     run.step()
-    expect(run.runtime.inspect(Pause).paused).toBe(false)
+    expect(Inspector.run(run.runtime, Pause).paused).toBe(false)
   })
 
   it("opens and closes with Esc", () => {
     const run = start({ keys: [{ frame: 5, press: ["menu"], release: ["menu"] }, { frame: 40, press: ["menu"], release: ["menu"] }] })
     run.step(10)
-    expect(run.runtime.inspect(Pause).paused).toBe(true)
+    expect(Inspector.run(run.runtime, Pause).paused).toBe(true)
     run.step(40)
-    expect(run.runtime.inspect(Pause).paused).toBe(false)
+    expect(Inspector.run(run.runtime, Pause).paused).toBe(false)
   })
 })
 

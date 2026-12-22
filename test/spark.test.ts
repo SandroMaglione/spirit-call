@@ -2,13 +2,15 @@
  * What gives the fight its peaks: the Gunner's magazine (fire, then reload
  * or switch out), and enemies breaking under pressure.
  */
+import * as Inspector from "@typeonce/ritmo/Inspector"
+import { matches } from "../src/features/matches.ts"
 import { describe, expect, it } from "vitest"
 
 import { defaultTuning, engine, tuningWith } from "../src/config/tuning.ts"
 import { Attacker, AttackPhase, Dash, DodgeChain, ElementState, Enemy, Energy, Game, Health, Player, Poise, SlowMotion, Stats, Stunned, Vortex, BasicAttack } from "../src/schema.ts"
 import { cursorAt, doubleTap, gunner, placeDummies, start, steps, plainAttack, expectOk } from "./helpers.ts"
 
-const Charge = Game.Inspector("Test/Charge", { queries: { player: Game.Query({ selection: { energy: Game.Query.read(Energy) }, with: [Player] }) } }, ({ queries }) => queries.player.data.energy.get(queries.player.each()[0]!).current)
+const Charge = Game.Inspector("Test/Charge", { queries: { player: Game.Query({ selection: { energy: Game.Query.read(Energy) }, with: [Player] }) } }, ({ queries }) => queries.player.read(matches(queries.player)[0]!, "energy").current)
 
 const Fight = Game.Inspector("Test/Spark", {
   queries: {
@@ -20,18 +22,17 @@ const Fight = Game.Inspector("Test/Spark", {
     vortices: Game.Query({ selection: { vortex: Game.Query.read(Vortex) } })
   }
 }, ({ queries }) => {
-  const [weapon] = queries.weapon.each()
-  const { data } = queries.enemies
+  const [weapon] = matches(queries.weapon)
   return {
-    weapon: weapon === undefined ? undefined : queries.weapon.data.basicAttack.get(weapon),
-    enemies: queries.enemies.each().map((entity) => ({
-      health: data.health.get(entity).current,
-      state: data.state.get(entity).current?.id ?? null,
-      poise: data.poise.get(entity),
-      stunned: data.stunned.get(entity).remaining,
-      phase: data.phase.get(entity)._tag
+    weapon: weapon === undefined ? undefined : queries.weapon.read(weapon, "basicAttack"),
+    enemies: matches(queries.enemies).map((entity) => ({
+      health: queries.enemies.read(entity, "health").current,
+      state: queries.enemies.read(entity, "state").current?.id ?? null,
+      poise: queries.enemies.read(entity, "poise"),
+      stunned: queries.enemies.read(entity, "stunned").remaining,
+      phase: queries.enemies.read(entity, "phase")._tag
     })),
-    vortices: queries.vortices.each().map((entity) => queries.vortices.data.vortex.get(entity))
+    vortices: matches(queries.vortices).map((entity) => queries.vortices.read(entity, "vortex"))
   }
 })
 
@@ -50,7 +51,7 @@ describe("the Gunner's magazine", () => {
     const seen: Array<{ spent: number; reloading: number }> = []
     for (let step = 0; step < steps(5); step++) {
       run.step()
-      const weapon = run.runtime.inspect(Fight).weapon!
+      const weapon = Inspector.run(run.runtime, Fight).weapon!
       seen.push({ spent: weapon.spent, reloading: weapon.reloading })
     }
     expect(Math.max(...seen.map((weapon) => weapon.spent))).toBe(magazine.rounds)
@@ -89,13 +90,13 @@ describe("the Gunner's charged shot", () => {
   it("deals full damage from a full magazine, and empties it", () => {
     const run = charged(0)
     // The press that starts the charge fires a shot of its own.
-    expect(run.runtime.inspect(Fight).enemies[0]!.health).toBeCloseTo(500 - shot - full, 6)
+    expect(Inspector.run(run.runtime, Fight).enemies[0]!.health).toBeCloseTo(500 - shot - full, 6)
   })
 
   it("deals the share of the rounds left", () => {
     const run = charged(2)
     // Two shots, then the press's own (which counts toward the charge), and the three rounds left.
-    expect(run.runtime.inspect(Fight).enemies[0]!.health).toBeCloseTo(500 - 3 * shot - (full * 4) / rounds, 6)
+    expect(Inspector.run(run.runtime, Fight).enemies[0]!.health).toBeCloseTo(500 - 3 * shot - (full * 4) / rounds, 6)
   })
 })
 
@@ -110,14 +111,14 @@ describe("breaking", () => {
     let broke = -1
     for (let step = 0; step < steps(6) && broke < 0; step++) {
       run.step()
-      if (run.runtime.inspect(Fight).enemies[0]!.poise.broken > 0) broke = step
+      if (Inspector.run(run.runtime, Fight).enemies[0]!.poise.broken > 0) broke = step
     }
     expect(broke).toBeGreaterThan(0)
-    expect(run.runtime.inspect(Fight).enemies[0]!.stunned).toBeGreaterThan(0)
+    expect(Inspector.run(run.runtime, Fight).enemies[0]!.stunned).toBeGreaterThan(0)
     run.step(steps(rules.seconds + rules.hitStop) + 30)
     // Still under attack, it has recovered and fills again from empty.
-    expect(run.runtime.inspect(Fight).enemies[0]!.poise.broken).toBe(0)
-    expect(run.runtime.inspect(Fight).enemies[0]!.poise.current).toBeLessThan(0.5 * 200)
+    expect(Inspector.run(run.runtime, Fight).enemies[0]!.poise.broken).toBe(0)
+    expect(Inspector.run(run.runtime, Fight).enemies[0]!.poise.current).toBeLessThan(0.5 * 200)
   })
 
   it("fills the team's energy when it breaks one, on top of what the blows gave (when breaks give any)", () => {
@@ -126,11 +127,11 @@ describe("breaking", () => {
     expectOk(run.runtime.tick(placeDummies([{ x: 60, y: 0 }], charging)))
     let before = 0
     for (let step = 0; step < steps(6); step++) {
-      before = run.runtime.inspect(Charge)
+      before = Inspector.run(run.runtime, Charge)
       run.step()
-      if (run.runtime.inspect(Fight).enemies[0]!.poise.broken > 0) break
+      if (Inspector.run(run.runtime, Fight).enemies[0]!.poise.broken > 0) break
     }
-    expect(run.runtime.inspect(Charge) - before).toBeGreaterThanOrEqual(15)
+    expect(Inspector.run(run.runtime, Charge) - before).toBeGreaterThanOrEqual(15)
   })
 
   it("never breaks from chip damage that lets the bar drain", () => {
@@ -140,7 +141,7 @@ describe("breaking", () => {
     let broke = false
     for (let step = 0; step < steps(15); step++) {
       run.step()
-      broke ||= run.runtime.inspect(Fight).enemies[0]!.poise.broken > 0
+      broke ||= Inspector.run(run.runtime, Fight).enemies[0]!.poise.broken > 0
     }
     expect(broke).toBe(false)
   })
@@ -157,17 +158,16 @@ describe("breaking", () => {
     const run = start({ tuning: winding })
     expectOk(run.runtime.tick(placeDummies([{ x: 200, y: 0 }], winding)))
     run.step(5)
-    expect(run.runtime.inspect(Fight).enemies[0]!.phase).toBe("windup")
+    expect(Inspector.run(run.runtime, Fight).enemies[0]!.phase).toBe("windup")
     const Break = Game.System("Test/Break", { queries: { enemies: Game.Query({ selection: { poise: Game.Query.write(Poise), stunned: Game.Query.write(Stunned) } }) } }, ({ queries }) => {
-      const { data } = queries.enemies
-      for (const entity of queries.enemies.each()) {
-        data.poise.set(entity, { current: 200, broken: 2, quiet: 0 })
-        data.stunned.set(entity, { remaining: 2 })
+      for (const entity of matches(queries.enemies)) {
+        queries.enemies.write(entity, "poise", { current: 200, broken: 2, quiet: 0 })
+        queries.enemies.write(entity, "stunned", { remaining: 2 })
       }
     })
     expectOk(run.runtime.tick(Game.Schedule(Break)))
     run.step(2)
-    expect(run.runtime.inspect(Fight).enemies[0]!.phase).toBe("ready")
+    expect(Inspector.run(run.runtime, Fight).enemies[0]!.phase).toBe("ready")
   })
 })
 
@@ -178,7 +178,7 @@ describe("a perfect dodge", () => {
   const Dodger = Game.Inspector("Test/Dodger", {
     queries: { player: Game.Query({ selection: { dash: Game.Query.read(Dash), health: Game.Query.read(Health) }, with: [Player] }) },
     resources: { slow: Game.System.readResource(SlowMotion) }
-  }, ({ queries, resources }) => ({ dash: queries.player.data.dash.get(queries.player.each()[0]!), health: queries.player.data.health.get(queries.player.each()[0]!).current, slow: resources.slow.get() }))
+  }, ({ queries, resources }) => ({ dash: queries.player.read(matches(queries.player)[0]!, "dash"), health: queries.player.read(matches(queries.player)[0]!, "health").current, slow: resources.slow.get() }))
 
   /** The step the swipe goes off on (the dummy 80 to her right). */
   const landsAt = (() => {
@@ -186,7 +186,7 @@ describe("a perfect dodge", () => {
     expectOk(dry.runtime.tick(placeDummies([{ x: 80, y: 0 }], tuning)))
     for (let step = 1; step < 300; step++) {
       dry.step()
-      if (dry.runtime.inspect(Fight).enemies[0]!.phase === "active") return step
+      if (Inspector.run(dry.runtime, Fight).enemies[0]!.phase === "active") return step
     }
     throw new Error("the swipe never went off")
   })()
@@ -201,13 +201,13 @@ describe("a perfect dodge", () => {
   it("rewards a dash at the last moment: a brief slow motion and the dash back, but nothing toward a break", () => {
     const run = dodging(1)
     run.step(landsAt + 3)
-    const state = run.runtime.inspect(Dodger)
+    const state = Inspector.run(run.runtime, Dodger)
     expect(state.dash.perfect).toBe(true)
     expect(state.dash.cooldown).toBe(0)
     expect(state.slow.remaining).toBeGreaterThan(0)
     expect(state.slow.remaining).toBeLessThanOrEqual(defaultTuning.perfectDodge.slowSeconds)
     expect(state.health).toBe(hp)
-    expect(run.runtime.inspect(Fight).enemies[0]!.poise.current).toBe(0)
+    expect(Inspector.run(run.runtime, Fight).enemies[0]!.poise.current).toBe(0)
   })
 
   it("grows its reward along a chain of them, one after another, up to the chain's last step", () => {
@@ -218,8 +218,8 @@ describe("a perfect dodge", () => {
       const run = dodging(1)
       const Seed = Game.System("Test/SeedChain", { resources: { chain: Game.System.writeResource(DodgeChain) } }, ({ resources }) => resources.chain.set({ count, remaining: count > 0 ? 100 : 0 }))
       expectOk(run.runtime.tick(Game.Schedule(Seed)))
-      for (let step = 0; step < landsAt + 3 && run.runtime.inspect(Chain).slow.remaining <= 0; step++) run.step()
-      return run.runtime.inspect(Chain)
+      for (let step = 0; step < landsAt + 3 && Inspector.run(run.runtime, Chain).slow.remaining <= 0; step++) run.step()
+      return Inspector.run(run.runtime, Chain)
     }
     const first = after(0), second = after(1), last = after(rules.chain.slow.length)
     expect(first.chain.count).toBe(1)
@@ -237,32 +237,32 @@ describe("a perfect dodge", () => {
     const Tally = Game.Inspector("Test/Tally", { resources: { stats: Game.System.readResource(Stats) } }, ({ resources }) => resources.stats.get().tally)
     const dodged = dodging(1)
     dodged.step(landsAt + 3)
-    expect(dodged.runtime.inspect(Tally)).toMatchObject({ perfectDodges: 1, longestChain: 1, hitsTaken: 0, healthLeft: 100 })
+    expect(Inspector.run(dodged.runtime, Tally)).toMatchObject({ perfectDodges: 1, longestChain: 1, hitsTaken: 0, healthLeft: 100 })
     const struck = dodging(null)
     struck.step(landsAt + 3)
-    expect(struck.runtime.inspect(Tally)).toMatchObject({ perfectDodges: 0, longestChain: 0, hitsTaken: 1 })
-    expect(struck.runtime.inspect(Tally).healthLeft).toBeLessThan(100)
+    expect(Inspector.run(struck.runtime, Tally)).toMatchObject({ perfectDodges: 0, longestChain: 0, hitsTaken: 1 })
+    expect(Inspector.run(struck.runtime, Tally).healthLeft).toBeLessThan(100)
   })
 
   it("counts the blow landing where she dashed from, though the dash already carried her out of it", () => {
     const run = dodging(steps(defaultTuning.perfectDodge.window) - 2)
     run.step(landsAt + 3)
-    expect(run.runtime.inspect(Dodger).dash.perfect).toBe(true)
+    expect(Inspector.run(run.runtime, Dodger).dash.perfect).toBe(true)
   })
 
   it("allows an earlier practice dodge while keeping normal enemies' timing", () => {
     const early = steps(0.3)
     const normal = dodging(early)
     normal.step(landsAt + 3)
-    expect(normal.runtime.inspect(Dodger).dash.perfect).toBe(false)
+    expect(Inspector.run(normal.runtime, Dodger).dash.perfect).toBe(false)
 
     // The same swipe and input, with only the practice partner's timing changed.
     const practice = tuningWith({ enemies: { dummy: { poise: 0.5, attacks: [swipe], perfectDodgeWindow: defaultTuning.enemies.sparringDummy.perfectDodgeWindow } } })
     const run = start({ tuning: practice, keys: doubleTap("up", landsAt - early - 3, { hold: true }) })
     expectOk(run.runtime.tick(placeDummies([{ x: 80, y: 0 }], practice)))
     run.step(landsAt + 3)
-    expect(run.runtime.inspect(Dodger).dash.perfect).toBe(true)
-    expect(run.runtime.inspect(Dodger).health).toBe(hp)
+    expect(Inspector.run(run.runtime, Dodger).dash.perfect).toBe(true)
+    expect(Inspector.run(run.runtime, Dodger).health).toBe(hp)
   })
 
   it("still rejects a practice dash taken before its wider window", () => {
@@ -270,7 +270,7 @@ describe("a perfect dodge", () => {
     const run = start({ tuning: practice, keys: doubleTap("up", landsAt - steps(0.55) - 3, { hold: true }) })
     expectOk(run.runtime.tick(placeDummies([{ x: 80, y: 0 }], practice)))
     run.step(landsAt + 3)
-    expect(run.runtime.inspect(Dodger).dash.perfect).toBe(false)
+    expect(Inspector.run(run.runtime, Dodger).dash.perfect).toBe(false)
   })
 
   it("slows only the enemies: their windup crawls while she runs at full speed", () => {
@@ -281,20 +281,20 @@ describe("a perfect dodge", () => {
       resources.slow.set({ remaining: 1, scale: 0.25, dodge: true })
     })
     expectOk(run.runtime.tick(Game.Schedule(Slow)))
-    const before = { at: run.player().position, windup: run.runtime.inspect(Fight).enemies[0]!.phase }
-    const AttackerElapsed = Game.Inspector("Test/Elapsed", { queries: { enemies: Game.Query({ selection: { attacker: Game.Query.read(Attacker) } }) } }, ({ queries }) => queries.enemies.data.attacker.get(queries.enemies.each()[0]!).elapsed)
-    const start0 = run.runtime.inspect(AttackerElapsed)
+    const before = { at: run.player().position, windup: Inspector.run(run.runtime, Fight).enemies[0]!.phase }
+    const AttackerElapsed = Game.Inspector("Test/Elapsed", { queries: { enemies: Game.Query({ selection: { attacker: Game.Query.read(Attacker) } }) } }, ({ queries }) => queries.enemies.read(matches(queries.enemies)[0]!, "attacker").elapsed)
+    const start0 = Inspector.run(run.runtime, AttackerElapsed)
     run.step(30)
     expect(before.windup).toBe("windup")
     // Half a second: her run covers her full speed's worth, its windup a quarter of that time.
-    expect(run.runtime.inspect(AttackerElapsed) - start0).toBeCloseTo(0.5 * 0.25, 6)
+    expect(Inspector.run(run.runtime, AttackerElapsed) - start0).toBeCloseTo(0.5 * 0.25, 6)
     expect(Math.abs(run.player().position.x - before.at.x) + Math.abs(run.player().position.y - before.at.y)).toBeGreaterThan(0.5 * defaultTuning.characters.swordsman.stats.speed * 0.9)
   })
 
   it("is only a plain dodge when the dash comes early", () => {
     const run = dodging(steps(0.4))
     run.step(landsAt + 3)
-    const state = run.runtime.inspect(Dodger)
+    const state = Inspector.run(run.runtime, Dodger)
     expect(state.dash.perfect).toBe(false)
     expect(state.slow.remaining).toBe(0)
     expect(state.health).toBe(hp)
@@ -303,7 +303,7 @@ describe("a perfect dodge", () => {
   it("is a hit without a dash", () => {
     const run = dodging(null)
     run.step(landsAt + 3)
-    expect(run.runtime.inspect(Dodger).health).toBeLessThan(hp)
+    expect(Inspector.run(run.runtime, Dodger).health).toBeLessThan(hp)
   })
 })
 
@@ -311,7 +311,7 @@ describe("the dash strike", () => {
   const sword = plainAttack(defaultTuning, "blade")
   const DashWeapon = Game.Inspector("Test/DashWeapon", {
     queries: { player: Game.Query({ selection: { basicAttack: Game.Query.read(BasicAttack) }, with: [Player] }) }
-  }, ({ queries }) => queries.player.data.basicAttack.get(queries.player.each()[0]!))
+  }, ({ queries }) => queries.player.read(matches(queries.player)[0]!, "basicAttack"))
   /** A dash toward a sturdy dummy, and an attack pressed `after` steps into it. */
   const strike = (after: number) => {
     const tuning = tuningWith({ enemies: { dummy: { hp: 500 } } })
@@ -323,14 +323,14 @@ describe("the dash strike", () => {
   it("strikes out of a dash with the weapon's dash move, once per dash", () => {
     const run = strike(2)
     run.step(12)
-    expect(run.runtime.inspect(DashWeapon).sinceDashStrike).toBeLessThan(0.2)
-    expect(run.runtime.inspect(DashWeapon).recovery).toBe(sword.dash.recovery)
+    expect(Inspector.run(run.runtime, DashWeapon).sinceDashStrike).toBeLessThan(0.2)
+    expect(Inspector.run(run.runtime, DashWeapon).recovery).toBe(sword.dash.recovery)
   })
 
   it("is a plain combo move when pressed long after the dash", () => {
     const run = strike(Math.ceil((defaultTuning.dash.duration + defaultTuning.dash.attackWindow) / engine.step.dt) + 10)
     run.step(60)
-    expect(run.runtime.inspect(DashWeapon).sinceDashStrike).toBeNull()
-    expect(run.runtime.inspect(DashWeapon).step).toBe(0)
+    expect(Inspector.run(run.runtime, DashWeapon).sinceDashStrike).toBeNull()
+    expect(Inspector.run(run.runtime, DashWeapon).step).toBe(0)
   })
 })

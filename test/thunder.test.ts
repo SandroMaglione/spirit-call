@@ -1,3 +1,5 @@
+import * as Inspector from "@typeonce/ritmo/Inspector"
+import { matches } from "../src/features/matches.ts"
 import { describe, expect, it } from "vitest"
 import type { Vec2 } from "@typeonce/ritmo-math/Vec2"
 
@@ -24,10 +26,10 @@ const World = Game.Inspector("Test/Thunder", {
   },
   resources: { stats: Game.System.readResource(Stats) }
 }, ({ queries, resources }) => ({
-  enemies: queries.enemies.each().map((entity) => ({ position: queries.enemies.data.position.get(entity), health: queries.enemies.data.health.get(entity).current })),
-  player: queries.player.each().map((entity) => queries.player.data.health.get(entity))[0],
-  members: Object.fromEntries(queries.members.each().map((entity) => [queries.members.data.member.get(entity).character, queries.members.data.health.get(entity).current])),
-  totems: queries.totems.each().map((entity) => ({ ...queries.totems.data.totem.get(entity), at: queries.totems.data.position.get(entity) })),
+  enemies: matches(queries.enemies).map((entity) => ({ position: queries.enemies.read(entity, "position"), health: queries.enemies.read(entity, "health").current })),
+  player: matches(queries.player).map((entity) => queries.player.read(entity, "health"))[0],
+  members: Object.fromEntries(matches(queries.members).map((entity) => [queries.members.read(entity, "member").character, queries.members.read(entity, "health").current])),
+  totems: matches(queries.totems).map((entity) => ({ ...queries.totems.read(entity, "totem"), at: queries.totems.read(entity, "position") })),
   reactions: resources.stats.get().reactions
 }))
 
@@ -35,7 +37,7 @@ const World = Game.Inspector("Test/Thunder", {
 const range = (dummies: ReadonlyArray<Vec2>, aim: Vec2, options: StartOptions = {}) => {
   const run = start({ tuning: sturdy, build: stormcaller, ...options, pointer: [{ frame: 0, move: cursorAt(aim) }] })
   expectOk(run.runtime.tick(placeDummies(dummies, options.tuning ?? sturdy)))
-  return { ...run, world: () => run.runtime.inspect(World) }
+  return { ...run, world: () => Inspector.run(run.runtime, World) }
 }
 
 const special = (frame: number) => ({ frame, press: ["special" as const], release: ["special" as const] })
@@ -45,20 +47,20 @@ const ultimate = (frame: number) => ({ frame, press: ["ultimate" as const], rele
 const Hurt = (current: number) => Game.System(`Test/Hurt${current}`, {
   queries: { members: Game.Query({ selection: { health: Game.Query.write(Health) }, with: [Member] }) }
 }, ({ queries }) => {
-  for (const entity of queries.members.each()) queries.members.data.health.set(entity, { current, max: queries.members.data.health.get(entity).max })
+  for (const entity of matches(queries.members)) queries.members.write(entity, "health", { current, max: queries.members.read(entity, "health").max })
 })
 
 const FillEnergy = Game.System("Test/ThunderEnergy", {
   queries: { player: Game.Query({ selection: { energy: Game.Query.write(Energy) }, with: [Player] }) }
 }, ({ queries }) => {
-  for (const entity of queries.player.each()) queries.player.data.energy.set(entity, { current: defaultTuning.energy.max })
+  for (const entity of matches(queries.player)) queries.player.write(entity, "energy", { current: defaultTuning.energy.max })
 })
 
 /** Soaks every enemy, as if water had hit it (for a long while). */
 const Soak = Game.System("Test/Soak", {
   queries: { enemies: Game.Query({ selection: { state: Game.Query.write(ElementState) }, with: [Enemy] }) }
 }, ({ queries }) => {
-  for (const entity of queries.enemies.each()) queries.enemies.data.state.set(entity, { current: { id: "soaked", remaining: 60, atk: 100, nextTick: 0, charges: false } })
+  for (const entity of matches(queries.enemies)) queries.enemies.write(entity, "state", { current: { id: "soaked", remaining: 60, atk: 100, nextTick: 0, charges: false } })
 })
 
 const body = (id: number, x: number, extra: Partial<Struck> = {}): Struck => ({ id, entity: null, at: { x, y: 0 }, radius: 10, faction: "enemy", protected: false, ...extra })
@@ -174,7 +176,7 @@ describe("the Stormcaller's Thunderclap (Shift)", () => {
     const Charge = Game.System("Test/Charge", {
       queries: { enemies: Game.Query({ selection: { state: Game.Query.write(ElementState) }, with: [Enemy] }) }
     }, ({ queries }) => {
-      for (const entity of queries.enemies.each()) queries.enemies.data.state.set(entity, { current: { id: "charged", remaining: 60, atk: 100, nextTick: 0, charges: false } })
+      for (const entity of matches(queries.enemies)) queries.enemies.write(entity, "state", { current: { id: "charged", remaining: 60, atk: 100, nextTick: 0, charges: false } })
     })
     const run = range([{ x: 120, y: 0 }, { x: -150, y: 0 }], { x: 200, y: 0 }, { keys: [ultimate(1)] })
     expectOk(run.runtime.tick(Game.Schedule(FillEnergy, Hurt(30), Charge)))

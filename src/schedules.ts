@@ -10,6 +10,8 @@
  * the result, so it includes the final hit and its reactions.
  * Restarting enters `Playing` again, which runs `restart`.
  */
+import * as Condition from "@typeonce/ritmo/Condition"
+import * as Machine from "@typeonce/ritmo/Machine"
 import { SpawnArena } from "./features/arena.ts"
 import { ResolveHitboxes, UpdateAttacks } from "./features/attacks.ts"
 import { CallSupport, LeavePools, PressChampions, ReleaseShockwaves } from "./features/patterns.ts"
@@ -75,9 +77,7 @@ const restart = Game.Schedule(
   startRun
 )
 
-const transitions = Game.Schedule.transitions(
-  Game.Schedule.onEnter(Flow, "Playing", [restart])
-)
+const transitions = Machine.transitions(Machine.onEnter(Game, Flow, "Playing", [restart]))
 
 /** Input into world data. Paused during hit-stop, so presses wait in the device. */
 const input = Game.Schedule.when(
@@ -98,7 +98,7 @@ const input = Game.Schedule.when(
  * next step.
  */
 const gameplay = Game.Schedule.when(
-  [Game.Condition.inState(Flow, "Playing")],
+  [Condition.inState(Flow, "Playing")],
   Game.Schedule.pauseWhile([paused, frozen],
   TrackRun,
   TickCombatTimers,
@@ -195,7 +195,7 @@ const gameplay = Game.Schedule.when(
  * set off (from every Hit event).
  */
 const runOutcome = Game.Schedule.when(
-  [Game.Condition.inState(Flow, "Playing")],
+  [Condition.inState(Flow, "Playing")],
   Game.Schedule.pauseWhile([paused],
   RecordReactions,
   // A dash at the last moment (its rewards fill the attacker's break bar), then the
@@ -229,7 +229,7 @@ export const fixedUpdate = Game.Schedule(
   TickSlowMotion,
   TickHitStop,
   // An ultimate whose moment ended goes off, for this step's casting systems (see `UltimateMoment`).
-  Game.Schedule.when([Game.Condition.inState(Flow, "Playing")],
+  Game.Schedule.when([Condition.inState(Flow, "Playing")],
     Game.Schedule.pauseWhile([paused], ReleaseUltimates)),
   CaptureViewport,
   input,

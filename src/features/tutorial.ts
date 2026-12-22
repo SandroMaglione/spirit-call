@@ -6,6 +6,8 @@
  * perfect dodges); once it is done, the next comes. The last clears the run
  * (see `CheckObjective`), and the app lets the player choose a quest or the menu.
  */
+import * as Command from "@typeonce/ritmo/Command"
+import { matches } from "./matches.ts"
 import { distance, type Vec2 } from "@typeonce/ritmo-math/Vec2"
 import type { TutorialStep } from "../content/tutorial.ts"
 import { Action, Cast, Challenge, Dash, Enemy, EnemyLevel, Energy, Game, Hit, Immortal, PendingSpawn, PerfectDodged, Player, Position, RunScope, Skills, SlowMotion, Time, Tuning, Tutorial, UltimateCalled } from "../schema.ts"
@@ -58,15 +60,14 @@ export const RunTutorial = Game.System("Shooter/RunTutorial", {
     called: Game.System.readEvent(UltimateCalled),
     perfect: Game.System.readEvent(PerfectDodged)
   },
-  commands: Game.System.commands(Game.System.spawns(Enemy, ...EnemyOptionalParts, Immortal), Game.System.despawns(Enemy, PendingSpawn))
+  commands: Command.allow(Command.spawns(Enemy, ...EnemyOptionalParts, Immortal), Command.despawns(Enemy, PendingSpawn))
 }, ({ queries, resources, events, commands }) => {
   const tuning = resources.tuning.get()
   const objective = tuning.challenges[resources.challenge.get()].objective
   if (objective.kind !== "tutorial") return
   const state = resources.tutorial.get()
   const step = objective.steps[state.step]
-  const [player] = queries.player.each()
-  const { data } = queries.player
+  const [player] = matches(queries.player)
   if (step === undefined) {
     if (state.celebrate > 0 && resources.slowMotion.get().remaining <= 0) {
       resources.tutorial.set({ ...state, celebrate: Math.max(0, state.celebrate - resources.time.get().dt) })
@@ -78,37 +79,37 @@ export const RunTutorial = Game.System("Shooter/RunTutorial", {
   // A step coming in: the dummy it asks for (the one standing stays, when it is the same), and its skill ready.
   if (state.ready !== state.step) {
     // Let the last dash end before placing the next step's dummy beside the player.
-    if (data.dash.get(player).remaining > 0) return
+    if (queries.player.read(player, "dash").remaining > 0) return
     const wanted = "dummy" in step ? step.dummy : null
-    const standing = queries.enemies.each()
-    const keep = wanted !== null && standing.length === 1 && queries.enemies.data.enemy.get(standing[0]!).kind === wanted.kind
+    const standing = matches(queries.enemies)
+    const keep = wanted !== null && standing.length === 1 && queries.enemies.read(standing[0]!, "enemy").kind === wanted.kind
     if (!keep) {
       for (const entity of standing) commands.despawn(entity)
-      for (const entity of queries.pending.each()) commands.despawn(entity)
+      for (const entity of matches(queries.pending)) commands.despawn(entity)
       if (wanted !== null) {
         const offset = tutorialSpot(tuning, wanted.offset)
-        const at = data.position.get(player)
+        const at = queries.player.read(player, "position")
         const radius = tuning.enemies[wanted.kind].radius
         const near = { x: Math.max(radius, Math.min(tuning.arena.width - radius, at.x + offset.x)), y: Math.max(radius, Math.min(tuning.arena.height - radius, at.y + offset.y)) }
         commands.spawnIn(RunScope, Game.Command.extend(makeEnemy(tuning, wanted.kind, near, 1, resources.level.get()), [Immortal, {}]))
       }
     }
     if (step.kind === "special" || step.kind === "ultimate") {
-      const skills = data.skills.get(player)
-      data.skills.set(player, { ...skills, [step.kind]: { ...skills[step.kind], cooldown: 0 } } as SkillsValue)
+      const skills = queries.player.read(player, "skills")
+      queries.player.write(player, "skills", { ...skills, [step.kind]: { ...skills[step.kind], cooldown: 0 } } as SkillsValue)
     }
     resources.tutorial.set({ ...state, ready: state.step })
   }
   // The ultimate's step keeps its energy full, until it is used.
-  if (step.kind === "ultimate") data.energy.set(player, { current: tuning.energy.max })
+  if (step.kind === "ultimate") queries.player.write(player, "energy", { current: tuning.energy.max })
 
-  const skills = data.skills.get(player)
+  const skills = queries.player.read(player, "skills")
   const used = (slot: "special" | "ultimate") =>
     events.cast.all().filter((cast) => cast.faction === "player" && cast.skill === skills[slot].skill && cast.landing !== true && cast.called !== true).length
   const done = (() => {
     switch (step.kind) {
       case "move":
-        return distance(data.position.get(player), tutorialSpot(tuning, step.to)) <= tutorialSpotRadius ? 1 : 0
+        return distance(queries.player.read(player, "position"), tutorialSpot(tuning, step.to)) <= tutorialSpotRadius ? 1 : 0
       case "dash":
         return events.action.all().filter((action) => action.kind === "dash").length
       case "attack":

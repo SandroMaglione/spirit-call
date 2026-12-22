@@ -3,6 +3,8 @@
  * or the challenge is cleared (`Cleared`, see `CheckObjective`), a results
  * screen, and a restart that clears the run and starts over.
  */
+import * as Condition from "@typeonce/ritmo/Condition"
+import { matches } from "./matches.ts"
 import { Clock } from "@typeonce/ritmo"
 import * as Random from "@typeonce/ritmo/Random"
 import type { ReactionRecord } from "../content/elements.ts"
@@ -52,8 +54,7 @@ export const RecordTally = Game.System("Shooter/RecordTally", {
   const breaks = events.broke.all().length
   // An ultimate is a skill that costs energy (a landing is part of one already used, see `Airborne`).
   const ultimates = events.cast.all().filter((cast) => cast.faction === "player" && cast.skill !== null && cast.landing !== true && tuning.skills[cast.skill].energy > 0).length
-  const { data } = queries.members
-  const health = queries.members.each().reduce((sum, member) => ({ current: sum.current + Math.max(0, data.health.get(member).current), max: sum.max + data.health.get(member).max }), { current: 0, max: 0 })
+  const health = matches(queries.members).reduce((sum, member) => ({ current: sum.current + Math.max(0, queries.members.read(member, "health").current), max: sum.max + queries.members.read(member, "health").max }), { current: 0, max: 0 })
   const healthLeft = health.max > 0 ? Math.floor((health.current / health.max) * 100) : 0
   const before = resources.stats.get().tally
   const longestChain = Math.max(before.longestChain, ...perfect.map((dodge) => dodge.chain))
@@ -87,7 +88,7 @@ export const DetectGameOver = Game.System("Shooter/DetectGameOver", {
   },
   nextMachines: { flow: Game.System.nextState(Flow) }
 }, ({ queries, resources, nextMachines }) => {
-  if (queries.members.each().some((member) => queries.members.data.health.get(member).current > 0)) return
+  if (matches(queries.members).some((member) => queries.members.read(member, "health").current > 0)) return
   const run = { ...resources.run.get(), endedAt: Clock.elapsed(resources.time.get()) }
   const challenge = resources.challenge.get()
   resources.run.set(run)
@@ -108,7 +109,7 @@ export const QueueRestart = Game.System("Shooter/QueueRestart", {
     tuning: Game.System.readResource(Tuning)
   },
   nextMachines: { flow: Game.System.nextState(Flow) },
-  when: [Game.Condition.or(Game.Condition.inState(Flow, "GameOver"), Game.Condition.inState(Flow, "Cleared"))]
+  when: [Condition.or(Condition.inState(Flow, "GameOver"), Condition.inState(Flow, "Cleared"))]
 }, ({ resources, nextMachines }) => {
   const endedAt = resources.run.get().endedAt
   if (endedAt === null || Clock.elapsed(resources.time.get()) - endedAt < resources.tuning.get().flow.restartDelay) return
@@ -123,7 +124,7 @@ export const QueueRestart = Game.System("Shooter/QueueRestart", {
  */
 export const PauseWithKey = Game.System("Shooter/PauseWithKey", {
   resources: { keys: Game.System.readResource(Keys), paused: Game.System.writeResource(Paused), result: Game.System.readResource(RunResult) },
-  when: [Game.Condition.inState(Flow, "Playing")]
+  when: [Condition.inState(Flow, "Playing")]
 }, ({ resources }) => {
   if (!resources.keys.get().actions.menu.pressed || resources.result.get() !== null) return
   resources.paused.set({ paused: !resources.paused.get().paused })
