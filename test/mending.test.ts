@@ -1,3 +1,5 @@
+import * as Inspector from "@typeonce/ritmo/Inspector"
+import { matches } from "../src/features/matches.ts"
 import { describe, expect, it } from "vitest"
 
 import { defaultTuning, tuningWith } from "../src/config/tuning.ts"
@@ -20,8 +22,8 @@ const World = Game.Inspector("Test/Mending", {
     player: Game.Query({ selection: { health: Game.Query.read(Health) }, with: [Player] })
   }
 }, ({ queries }) => ({
-  marks: queries.enemies.each().map((entity) => queries.enemies.data.marked.get(entity).remaining),
-  health: queries.player.data.health.get(queries.player.each()[0]!)
+  marks: matches(queries.enemies).map((entity) => queries.enemies.read(entity, "marked").remaining),
+  health: queries.player.read(matches(queries.player)[0]!, "health")
 }))
 
 /** The Tidecaller with her shipped kit, sturdy dummies at `offsets`, aiming at `aim`. */
@@ -30,19 +32,19 @@ const arena = (offsets: ReadonlyArray<{ x: number; y: number }>, aim: { x: numbe
   const tuning: Tuning = marking ? { ...sturdy, skills: { ...sturdy.skills, tidalWave: { ...sturdy.skills.tidalWave, effect: markingWave } } } : sturdy
   const run = start({ tuning, kits: "shipped", build: tidecaller, ...options, pointer: [{ frame: 0, move: cursorAt(aim) }] })
   expectOk(run.runtime.tick(placeDummies(offsets, tuning)))
-  const world = () => run.runtime.inspect(World)
+  const world = () => Inspector.run(run.runtime, World)
   /** Leaves her at half her health. */
   const hurt = () => {
     const Hurt = Game.System("Test/Hurt", { queries: { player: Game.Query({ selection: { health: Game.Query.write(Health) }, with: [Player] }) } }, ({ queries }) => {
-      for (const entity of queries.player.each()) queries.player.data.health.set(entity, { ...queries.player.data.health.get(entity), current: queries.player.data.health.get(entity).max / 2 })
+      for (const entity of matches(queries.player)) queries.player.write(entity, "health", { ...queries.player.read(entity, "health"), current: queries.player.read(entity, "health").max / 2 })
     })
     expectOk(run.runtime.tick(Game.Schedule(Hurt)))
   }
   /** A blow of the team (no skill's) on every enemy. */
   const strike = () => {
     const Strike = Game.System("Test/Strike", { queries: { enemies: Game.Query({ selection: { position: Game.Query.read(Position) }, with: [Enemy] }) }, events: { damage: Game.System.writeEvent(Damage) } }, ({ queries, events }) => {
-      for (const entity of queries.enemies.each()) {
-        events.damage.emit({ target: Game.Entity.handle(entity.id, Health), faction: "player", direction: { x: 1, y: 0 }, blow: blow({ damage: 5, knockback: 0 }) })
+      for (const entity of matches(queries.enemies)) {
+        events.damage.emit({ target: Game.Entity.handle(entity, Health), faction: "player", direction: { x: 1, y: 0 }, blow: blow({ damage: 5, knockback: 0 }) })
       }
     })
     expectOk(run.runtime.tick(Game.Schedule(Strike)))
@@ -51,10 +53,9 @@ const arena = (offsets: ReadonlyArray<{ x: number; y: number }>, aim: { x: numbe
   /** Puts the enemies at `offsets` (from the center) in `state`. */
   const putIn = (state: StateId, offsets: ReadonlyArray<{ x: number; y: number }>) => {
     const Put = Game.System("Test/PutIn", { queries: { enemies: Game.Query({ selection: { state: Game.Query.write(ElementState), position: Game.Query.read(Position) }, with: [Enemy] }) } }, ({ queries }) => {
-      const { data } = queries.enemies
-      for (const entity of queries.enemies.each()) {
-        const at = data.position.get(entity)
-        if (offsets.some((offset) => Math.hypot(at.x - center.x - offset.x, at.y - center.y - offset.y) < 1)) data.state.set(entity, { current: { id: state, remaining: 10, atk: 100, nextTick: 0, charges: true } })
+      for (const entity of matches(queries.enemies)) {
+        const at = queries.enemies.read(entity, "position")
+        if (offsets.some((offset) => Math.hypot(at.x - center.x - offset.x, at.y - center.y - offset.y) < 1)) queries.enemies.write(entity, "state", { current: { id: state, remaining: 10, atk: 100, nextTick: 0, charges: true } })
       }
     })
     expectOk(run.runtime.tick(Game.Schedule(Put)))
@@ -108,7 +109,7 @@ describe("the Tidecaller's healing asks for blows", () => {
     const run = arena([], { x: 150, y: 0 }, { keys: [{ frame: 1, press: ["ultimate"], release: ["ultimate"] }] })
     run.hurt()
     const Fill = Game.System("Test/FillEnergy", { queries: { player: Game.Query({ selection: { energy: Game.Query.write(Energy) }, with: [Player] }) } }, ({ queries }) => {
-      for (const entity of queries.player.each()) queries.player.data.energy.set(entity, { current: defaultTuning.energy.max })
+      for (const entity of matches(queries.player)) queries.player.write(entity, "energy", { current: defaultTuning.energy.max })
     })
     expectOk(run.runtime.tick(Game.Schedule(Fill)))
     const before = run.world().health
@@ -117,7 +118,7 @@ describe("the Tidecaller's healing asks for blows", () => {
     expect(run.world().health.current - before.current).toBeCloseTo((before.max * tide.heal * tide.count) / 100, 6)
     // Far from them (they drift after her, slower than she runs): no more heals until they catch up.
     const Away = Game.System("Test/Away", { queries: { player: Game.Query({ selection: { position: Game.Query.write(Position) }, with: [Player] }) } }, ({ queries }) => {
-      for (const entity of queries.player.each()) queries.player.data.position.set(entity, { x: queries.player.data.position.get(entity).x + 320, y: queries.player.data.position.get(entity).y })
+      for (const entity of matches(queries.player)) queries.player.write(entity, "position", { x: queries.player.read(entity, "position").x + 320, y: queries.player.read(entity, "position").y })
     })
     expectOk(run.runtime.tick(Game.Schedule(Away)))
     const away = run.world().health.current

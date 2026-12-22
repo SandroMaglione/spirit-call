@@ -3,6 +3,8 @@
  * toughest enemies around her, each after its crack, launching, stunning,
  * cracking, and filling break bars; rocks left over rise around her.
  */
+import * as Inspector from "@typeonce/ritmo/Inspector"
+import { matches } from "../src/features/matches.ts"
 import { describe, expect, it } from "vitest"
 
 import { defaultTuning, tuningWith } from "../src/config/tuning.ts"
@@ -54,15 +56,14 @@ const World = Game.Inspector("Test/Earthrise", {
     rocks: Game.Query({ selection: { rock: Game.Query.read(Rock) } })
   }
 }, ({ queries }) => ({
-  rocks: queries.rocks.each().length,
-  enemies: queries.enemies.each().map((entity) => {
-    const { data } = queries.enemies
+  rocks: queries.rocks.count(),
+  enemies: matches(queries.enemies).map((entity) => {
     return {
-      offset: { x: data.position.get(entity).x - center.x, y: data.position.get(entity).y - center.y },
-      health: data.health.get(entity).current,
-      state: data.state.get(entity).current?.id ?? null,
-      stunned: data.stunned.get(entity).remaining,
-      poise: data.poise.get(entity).current
+      offset: { x: queries.enemies.read(entity, "position").x - center.x, y: queries.enemies.read(entity, "position").y - center.y },
+      health: queries.enemies.read(entity, "health").current,
+      state: queries.enemies.read(entity, "state").current?.id ?? null,
+      stunned: queries.enemies.read(entity, "stunned").remaining,
+      poise: queries.enemies.read(entity, "poise").current
     }
   })
 }))
@@ -77,10 +78,10 @@ describe("Bastion's Earthrise", () => {
     expectOk(run.runtime.tick(placeDummies(offsets, tuning)))
     run.step(4)
     // The cracks are out; nothing has erupted yet.
-    expect(run.runtime.inspect(World).rocks).toBe(effect.rocks)
-    expect(run.runtime.inspect(World).enemies.every((enemy) => enemy.health === 100_000)).toBe(true)
+    expect(Inspector.run(run.runtime, World).rocks).toBe(effect.rocks)
+    expect(Inspector.run(run.runtime, World).enemies.every((enemy) => enemy.health === 100_000)).toBe(true)
     run.step(steps(effect.warning + effect.interval * effect.rocks + 0.3))
-    const world = run.runtime.inspect(World)
+    const world = Inspector.run(run.runtime, World)
     expect(world.rocks).toBe(0)
     const [struck, also, beyond] = [...world.enemies].sort((left, right) => Math.hypot(left.offset.x, left.offset.y) - Math.hypot(right.offset.x, right.offset.y))
     for (const enemy of [struck!, also!]) {

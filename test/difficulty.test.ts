@@ -4,6 +4,7 @@
  * field at once), endless waves grow stronger rather than bigger, and the
  * first levels breathe.
  */
+import * as Inspector from "@typeonce/ritmo/Inspector"
 import { describe, expect, it } from "vitest"
 import * as Random from "@typeonce/ritmo/Random"
 
@@ -53,7 +54,7 @@ const crowded = (most: number): Tuning => tuningWith({
 
 const Count = Game.Inspector("Test/Count", {
   queries: { enemies: Game.Query({ selection: { enemy: Game.Query.read(Enemy) } }), pending: Game.Query({ selection: { pending: Game.Query.read(PendingSpawn) } }) }
-}, ({ queries }) => queries.enemies.each().length + queries.pending.each().length)
+}, ({ queries }) => queries.enemies.count() + queries.pending.count())
 
 describe("fewer, tougher enemies", () => {
   it("keeps at most a few on the field at once, the rest of a wave coming in as room opens", () => {
@@ -61,7 +62,7 @@ describe("fewer, tougher enemies", () => {
     let most = 0
     for (let step = 0; step < Math.ceil(4 / engine.step.dt); step++) {
       run.step()
-      most = Math.max(most, run.runtime.inspect(Count))
+      most = Math.max(most, Inspector.run(run.runtime, Count))
     }
     expect(most).toBe(4)
     // With room for all, the wave comes in whole.
@@ -69,7 +70,7 @@ describe("fewer, tougher enemies", () => {
     let all = 0
     for (let step = 0; step < Math.ceil(4 / engine.step.dt); step++) {
       open.step()
-      all = Math.max(all, open.runtime.inspect(Count))
+      all = Math.max(all, Inspector.run(open.runtime, Count))
     }
     expect(all).toBeGreaterThan(4)
   })

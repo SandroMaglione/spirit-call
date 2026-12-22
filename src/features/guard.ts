@@ -8,6 +8,8 @@
  * shatters (a `PlateShatter`, carried out by `ShatterPlates`): its blow lands
  * around her, and the attacker's break bar fills.
  */
+import * as Command from "@typeonce/ritmo/Command"
+import { matches } from "./matches.ts"
 import { blow, Cast, Enemy, Explosion, Game, Guard, Guarded, Health, Hitbox, Member, Player, Poise, PlateShatter, Position, Raising, RunScope, Time, Tuning } from "../schema.ts"
 import type { Faction, GuardValue } from "../schema.ts"
 import { damageDealt } from "./build.ts"
@@ -23,7 +25,7 @@ const Casters = Game.Query({ selection: { position: Game.Query.read(Position) },
 export const CastGuards = Game.System("Shooter/CastGuards", {
   queries: { casters: Casters },
   events: { cast: Game.System.readEvent(Cast), explosion: Game.System.writeEvent(Explosion) },
-  commands: Game.System.commands(Game.System.spawns(Hitbox), Game.System.inserts(Raising))
+  commands: Command.allow(Command.spawns(Hitbox), Command.inserts(Raising))
 }, ({ queries, events, commands }) => {
   for (const cast of events.cast.all()) {
     const effect = cast.effect
@@ -57,19 +59,18 @@ export const RaiseGuards = Game.System("Shooter/RaiseGuards", {
   },
   resources: { time: Game.System.readResource(Time), guard: Game.System.writeResource(Guard) },
   events: { guarded: Game.System.writeEvent(Guarded) },
-  commands: Game.System.commands(Game.System.removes(Raising))
+  commands: Command.allow(Command.removes(Raising))
 }, ({ queries, resources, events, commands }) => {
   const dt = resources.time.get().dt
-  const { data } = queries.raising
-  for (const entity of queries.raising.each()) {
-    const raising = data.raising.get(entity)
-    const position = data.position.get(entity)
-    const lost = !data.player.has(entity) || position === undefined
+  for (const entity of matches(queries.raising)) {
+    const raising = queries.raising.read(entity, "raising")
+    const position = queries.raising.read(entity, "position")
+    const lost = queries.raising.read(entity, "player") === undefined || position === undefined
     const remaining = raising.remaining - dt
     if (lost || remaining <= 1e-9) commands.remove(entity, Raising)
     if (lost) continue
     if (remaining > 1e-9) {
-      data.raising.set(entity, { ...raising, remaining })
+      queries.raising.write(entity, "raising", { ...raising, remaining })
       continue
     }
     resources.guard.set({ plates: raising.effect.plates, effect: raising.effect, atk: raising.atk, charges: raising.charges })
@@ -88,12 +89,12 @@ export const ShatterPlates = Game.System("Shooter/ShatterPlates", {
   queries: { shatters: Game.Query({ selection: { shatter: Game.Query.read(PlateShatter) } }), breakable: Breakable },
   resources: { tuning: Game.System.readResource(Tuning) },
   events: { guarded: Game.System.writeEvent(Guarded) },
-  commands: Game.System.commands(Game.System.spawns(Hitbox), Game.System.despawns(PlateShatter))
+  commands: Command.allow(Command.spawns(Hitbox), Command.despawns(PlateShatter))
 }, ({ queries, resources, events, commands }) => {
   const tuning = resources.tuning.get()
-  for (const entity of queries.shatters.each()) {
+  for (const entity of matches(queries.shatters)) {
     commands.despawn(entity)
-    const { at, effect, atk, charges, attacker } = queries.shatters.data.shatter.get(entity)
+    const { at, effect, atk, charges, attacker } = queries.shatters.read(entity, "shatter")
     commands.spawnIn(RunScope, Game.Command.spawn([Hitbox, {
       area: { kind: "circle", center: at, radius: effect.radius },
       faction: "player",
@@ -112,9 +113,8 @@ export const ShatterPlates = Game.System("Shooter/ShatterPlates", {
     if (attacker === null || effect.breakFill <= 0) continue
     const struck = queries.breakable.get(attacker)
     if (!struck.ok) continue
-    const { enemy, health, poise } = queries.breakable.data
     const target = struck.value
-    const bar = poiseOf(tuning, enemy.get(target).kind, health.get(target).max, enemy.get(target).champion)
-    if (bar > 0 && poise.get(target).broken <= 0) poise.update(target, (current) => ({ ...current, current: Math.min(bar, current.current + bar * effect.breakFill), quiet: 0 }))
+    const bar = poiseOf(tuning, queries.breakable.read(target, "enemy").kind, queries.breakable.read(target, "health").max, queries.breakable.read(target, "enemy").champion)
+    if (bar > 0 && queries.breakable.read(target, "poise").broken <= 0) queries.breakable.update(target, "poise", (current) => ({ ...current, current: Math.min(bar, current.current + bar * effect.breakFill), quiet: 0 }))
   }
 })

@@ -9,6 +9,8 @@
  * raises its rocks down a line toward the aim; a quake (see `QuakeEffect`)
  * slams around the caster, each slam a rock under her, wider than the last.
  */
+import * as Command from "@typeonce/ritmo/Command"
+import { matches } from "./matches.ts"
 import { sweepCircle } from "@typeonce/ritmo-math/Collide2"
 import { normalizeOr, rotate, scale, subtract, type Vec2 } from "@typeonce/ritmo-math/Vec2"
 import * as Ops from "@typeonce/ritmo/Ops"
@@ -75,28 +77,27 @@ const Bodies = Game.Query({
 export const CastEarthrise = Game.System("Shooter/CastEarthrise", {
   queries: { bodies: Bodies },
   events: { cast: Game.System.readEvent(Cast) },
-  commands: Game.System.commands(Game.System.spawns(Rock))
+  commands: Command.allow(Command.spawns(Rock))
 }, ({ queries, events, commands }) => {
   for (const cast of events.cast.all()) {
     const effect = cast.effect
     if (effect.kind !== "earthrise") continue
-    const all = queries.bodies.each()
-    const { data } = queries.bodies
+    const all = matches(queries.bodies)
     const bodies = all.map((entity) => ({
-      id: entity.id,
-      at: data.position.get(entity),
-      radius: data.hurtbox.get(entity).radius,
-      faction: data.hurtbox.get(entity).faction,
-      champion: data.enemy.get(entity)?.champion === true,
-      elite: data.elite.has(entity),
-      maxHealth: data.health.get(entity).max
+      id: entity,
+      at: queries.bodies.read(entity, "position"),
+      radius: queries.bodies.read(entity, "hurtbox").radius,
+      faction: queries.bodies.read(entity, "hurtbox").faction,
+      champion: queries.bodies.read(entity, "enemy")?.champion === true,
+      elite: queries.bodies.read(entity, "elite") !== undefined,
+      maxHealth: queries.bodies.read(entity, "health").max
     }))
     const blow = castBlow(cast, effect)
     earthriseTargets(effect, cast.faction, cast.from, cast.direction, bodies).forEach(({ at, target }, index) => {
-      const body = target === null ? undefined : all.find((entity) => entity.id === target)
+      const body = target === null ? undefined : all.find((entity) => entity === target)
       commands.spawnIn(RunScope, Game.Command.spawn([Rock, {
         at,
-        target: body === undefined ? null : Game.Entity.handle(body.id, Position),
+        target: body === undefined ? null : Game.Entity.handle(body, Position),
         remaining: effect.warning + index * effect.interval,
         effect,
         faction: cast.faction,
@@ -123,34 +124,31 @@ export const UpdateRocks = Game.System("Shooter/UpdateRocks", {
   queries: { rocks: Game.Query({ selection: { rock: Game.Query.write(Rock) } }), bodies: Struck, holdable: Holdable },
   resources: { tuning: Game.System.readResource(Tuning), time: Game.System.readResource(Time) },
   events: { damage: Game.System.writeEvent(Damage), explosion: Game.System.writeEvent(Explosion) },
-  commands: Game.System.commands(Game.System.despawns(Rock))
+  commands: Command.allow(Command.despawns(Rock))
 }, ({ queries, resources, events, commands }) => {
   const dt = resources.time.get().dt
   const tuning = resources.tuning.get()
-  const rocks = queries.rocks.data
-  const bodies = queries.bodies.data
-  const holdable = queries.holdable.data
-  for (const entity of queries.rocks.each()) {
-    const rock = rocks.rock.get(entity)
+  for (const entity of matches(queries.rocks)) {
+    const rock = queries.rocks.read(entity, "rock")
     const followed = rock.target === null ? undefined : queries.bodies.get(rock.target)
-    const at = followed?.ok === true ? bodies.position.get(followed.value) : rock.at
+    const at = followed?.ok === true ? queries.bodies.read(followed.value, "position") : rock.at
     const remaining = rock.remaining - dt
     if (remaining > 1e-9) {
-      rocks.rock.set(entity, { ...rock, at, remaining })
+      queries.rocks.write(entity, "rock", { ...rock, at, remaining })
       continue
     }
     commands.despawn(entity)
     const { effect } = rock
     const caught = new Set<number>()
-    for (const body of queries.bodies.each()) {
-      const hurtbox = bodies.hurtbox.get(body)
+    for (const body of matches(queries.bodies)) {
+      const hurtbox = queries.bodies.read(body, "hurtbox")
       if (hurtbox.faction === rock.faction) continue
-      if ((bodies.invulnerable.get(body)?.remaining ?? 0) > 0) continue
-      const there = bodies.position.get(body)
+      if ((queries.bodies.read(body, "invulnerable")?.remaining ?? 0) > 0) continue
+      const there = queries.bodies.read(body, "position")
       if (Ops.hypot(there.x - at.x, there.y - at.y) - hurtbox.radius > effect.size) continue
-      caught.add(body.id)
+      caught.add(body)
       events.damage.emit({
-        target: Game.Entity.handle(body.id, Health),
+        target: Game.Entity.handle(body, Health),
         faction: rock.faction,
         direction: normalizeOr(subtract(there, at), { x: 0, y: 1 }),
         blow: rock.blow
@@ -158,12 +156,12 @@ export const UpdateRocks = Game.System("Shooter/UpdateRocks", {
     }
     // An enemy it catches is held: stunned a while (never a champion: skills do not hold the fight's own), its break
     // bar filled (unless broken already).
-    for (const held of queries.holdable.each()) {
-      if (!caught.has(held.id)) continue
-      if (effect.stun > 0 && !holdable.enemy.get(held).champion) holdable.stunned.update(held, ({ remaining }) => ({ remaining: Math.max(remaining, effect.stun) }))
-      const bar = poiseOf(tuning, holdable.enemy.get(held).kind, holdable.health.get(held).max, holdable.enemy.get(held).champion)
-      if (bar > 0 && effect.breakFill > 0 && holdable.poise.get(held).broken <= 0) {
-        holdable.poise.update(held, (poise) => ({ ...poise, current: Math.min(bar, poise.current + bar * effect.breakFill), quiet: 0 }))
+    for (const held of matches(queries.holdable)) {
+      if (!caught.has(held)) continue
+      if (effect.stun > 0 && !queries.holdable.read(held, "enemy").champion) queries.holdable.update(held, "stunned", ({ remaining }) => ({ remaining: Math.max(remaining, effect.stun) }))
+      const bar = poiseOf(tuning, queries.holdable.read(held, "enemy").kind, queries.holdable.read(held, "health").max, queries.holdable.read(held, "enemy").champion)
+      if (bar > 0 && effect.breakFill > 0 && queries.holdable.read(held, "poise").broken <= 0) {
+        queries.holdable.update(held, "poise", (poise) => ({ ...poise, current: Math.min(bar, poise.current + bar * effect.breakFill), quiet: 0 }))
       }
     }
     events.explosion.emit({ at, radius: effect.size, faction: rock.faction, kind: "eruption", heavy: effect.heavy, element: effect.element })
@@ -182,7 +180,7 @@ export const faultPoints = (effect: FaultEffect, from: Vec2, direction: Vec2, le
 export const CastFaults = Game.System("Shooter/CastFaults", {
   queries: { walls: Walls },
   events: { cast: Game.System.readEvent(Cast) },
-  commands: Game.System.commands(Game.System.spawns(Rock))
+  commands: Command.allow(Command.spawns(Rock))
 }, ({ queries, events, commands }) => {
   for (const cast of events.cast.all()) {
     const effect = cast.effect
@@ -200,7 +198,7 @@ export const CastFaults = Game.System("Shooter/CastFaults", {
 /** Quakes cast: a slam under her for each, following her, wider each time; the last holds what it catches. */
 export const CastQuakes = Game.System("Shooter/CastQuakes", {
   events: { cast: Game.System.readEvent(Cast) },
-  commands: Game.System.commands(Game.System.spawns(Rock))
+  commands: Command.allow(Command.spawns(Rock))
 }, ({ events, commands }) => {
   for (const cast of events.cast.all()) {
     const effect = cast.effect

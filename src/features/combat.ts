@@ -6,8 +6,11 @@
  * damage does: invulnerability, health, hit flash, knockback, death, and
  * the element it applies (see `features/elements.ts`).
  */
+import * as Command from "@typeonce/ritmo/Command"
+import { matches } from "./matches.ts"
 import { Clock } from "@typeonce/ritmo"
-import type { QueryData, QueryEntity } from "@typeonce/ritmo/Query"
+import type { QueryMatch } from "@typeonce/ritmo/Query"
+import type { QueryHandle } from "@typeonce/ritmo/System"
 import { overlapsCircle } from "@typeonce/ritmo-math/Box2"
 import { sweepCircle } from "@typeonce/ritmo-math/Collide2"
 import { normalizeOr, scale, subtract, type Vec2 } from "@typeonce/ritmo-math/Vec2"
@@ -114,7 +117,7 @@ export const MoveProjectiles = Game.System("Shooter/MoveProjectiles", {
     },
     resources: { time: Game.System.readResource(Time), tuning: Game.System.readResource(Tuning), slowMotion: Game.System.readResource(SlowMotion), mantle: Game.System.readResource(Mantle) },
     events: { damage: Game.System.writeEvent(Damage), impact: Game.System.writeEvent(Impact), dodged: Game.System.writeEvent(Dodged), zap: Game.System.writeEvent(Zap), guarded: Game.System.writeEvent(Guarded), explosion: Game.System.writeEvent(Explosion) },
-    commands: Game.System.commands(Game.System.spawns(Hitbox), Game.System.despawns(Projectile))
+    commands: Command.allow(Command.spawns(Hitbox), Command.despawns(Projectile))
   }, ({ queries, resources, events, commands, local }) => {
     const { grid, targets, nearby } = local
     const dt = resources.time.get().dt
@@ -130,24 +133,23 @@ export const MoveProjectiles = Game.System("Shooter/MoveProjectiles", {
 
     grid.clear()
     targets.length = 0
-    for (const entity of queries.targets.each()) {
-      const target = targetOf(entity, queries.targets.data)
+    for (const entity of matches(queries.targets)) {
+      const target = targetOf(entity, queries.targets)
       grid.insert(targets.length, target.at.x, target.at.y, target.radius)
       targets.push(target)
     }
     // Bodies that just dashed: a shot through where they stood dodged them, wherever they are now.
     const dashers = targets.filter((target) => target.dashed !== undefined)
-    const barriers = queries.barriers.each().map((entity) => queries.barriers.data.barrier.get(entity))
+    const barriers = matches(queries.barriers).map((entity) => queries.barriers.read(entity, "barrier"))
     const mantle = resources.mantle.get()
 
-    const { data } = queries.projectiles
-    for (const entity of queries.projectiles.each()) {
-      const projectile = data.projectile.get(entity)
+    for (const entity of matches(queries.projectiles)) {
+      const projectile = queries.projectiles.read(entity, "projectile")
       const source = projectile.blow.source?.attacker
       const attacker = source === undefined ? undefined : queries.dodgeAttackers.get(source)
-      const window = dodgeWindowOf(tuning, attacker?.ok === true ? queries.dodgeAttackers.data.enemy.get(attacker.value) : undefined)
-      const origin = data.position.get(entity)
-      const velocity = data.velocity.get(entity)
+      const window = dodgeWindowOf(tuning, attacker?.ok === true ? queries.dodgeAttackers.read(attacker.value, "enemy") : undefined)
+      const origin = queries.projectiles.read(entity, "position")
+      const velocity = queries.projectiles.read(entity, "velocity")
       const speed = Ops.hypot(velocity.x, velocity.y)
       // Enemy shots fly at the enemies' pace (slower in slow motion).
       const travel = Math.min(speed * dt * paceOf(resources.slowMotion.get(), projectile.faction), projectile.range)
@@ -178,7 +180,7 @@ export const MoveProjectiles = Game.System("Shooter/MoveProjectiles", {
       barred = Math.min(barred, mantleMeets(mantle, projectile.faction, origin, delta, r) ?? Infinity)
       if (barred < (wall?.time ?? Infinity) && barred <= (contacts[0]?.time ?? Infinity)) {
         const at = { x: origin.x + delta.x * barred, y: origin.y + delta.y * barred }
-        data.position.set(entity, at)
+        queries.projectiles.write(entity, "position", at)
         events.impact.emit({ at, faction: projectile.faction, wall: false, shielded: true })
         events.guarded.emit({ at, kind: "barred" })
         commands.despawn(entity)
@@ -227,28 +229,28 @@ export const MoveProjectiles = Game.System("Shooter/MoveProjectiles", {
       }
 
       if (shieldedAt !== undefined) {
-        data.position.set(entity, shieldedAt)
+        queries.projectiles.write(entity, "position", shieldedAt)
         burst(projectile, shieldedAt)
         events.impact.emit({ at: shieldedAt, faction: projectile.faction, wall: false, shielded: true })
         commands.despawn(entity)
         continue
       }
       if (stopAt !== undefined) {
-        data.position.set(entity, { x: origin.x + delta.x * stopAt, y: origin.y + delta.y * stopAt })
+        queries.projectiles.write(entity, "position", { x: origin.x + delta.x * stopAt, y: origin.y + delta.y * stopAt })
         burst(projectile, { x: origin.x + delta.x * stopAt, y: origin.y + delta.y * stopAt })
         commands.despawn(entity)
         continue
       }
       if (wall !== undefined) {
         const at = { x: origin.x + delta.x * wall.time, y: origin.y + delta.y * wall.time }
-        data.position.set(entity, at)
+        queries.projectiles.write(entity, "position", at)
         events.impact.emit({ at, faction: projectile.faction, wall: true, shielded: false })
         burst(projectile, at)
         commands.despawn(entity)
         continue
       }
       const at = { x: origin.x + delta.x, y: origin.y + delta.y }
-      data.position.set(entity, at)
+      queries.projectiles.write(entity, "position", at)
       const range = projectile.range - travel
       if (range <= 1e-6) {
         events.impact.emit({ at, faction: projectile.faction, wall: false, shielded: false })
@@ -256,7 +258,7 @@ export const MoveProjectiles = Game.System("Shooter/MoveProjectiles", {
         commands.despawn(entity)
         continue
       }
-      data.projectile.set(entity, { ...projectile, range, pierce, hit })
+      queries.projectiles.write(entity, "projectile", { ...projectile, range, pierce, hit })
     }
 })
 
@@ -343,23 +345,23 @@ export const ApplyDamage = Game.System("Shooter/ApplyDamage", {
     mantle: Game.System.readResource(Mantle),
     enemyLevel: Game.System.readResource(EnemyLevel)
   },
-  commands: Game.System.commands(Game.System.spawns(PlateShatter, StateBurst, Arc, PendingSpawn), Game.System.despawns(Health))
+  commands: Command.allow(Command.spawns(PlateShatter, StateBurst, Arc, PendingSpawn), Command.despawns(Health))
 }, ({ queries, events, resources, commands }) => {
   const tuning = resources.tuning.get()
   // The level gap (see `levelGap`): a blow the team deals lands by its dealer's level (the one on the field when it is
   // no member's, a totem's or a pool's), an enemy's by the level of the member it lands on.
   const enemyLevel = resources.enemyLevel.get()
-  const onField = queries.energies.each().find((entity) => queries.energies.data.player.has(entity))
-  const fielded = onField === undefined ? enemyLevel : queries.energies.data.member.get(onField).level
+  const onField = matches(queries.energies).find((entity) => queries.energies.read(entity, "player") !== undefined)
+  const fielded = onField === undefined ? enemyLevel : queries.energies.read(onField, "member").level
   const dealerLevel = (blow: Blow): number => {
     const dealer = blow.source === null ? undefined : queries.leveled.get(blow.source.attacker)
-    return dealer?.ok === true ? queries.leveled.data.member.get(dealer.value).level : fielded
+    return dealer?.ok === true ? queries.leveled.read(dealer.value, "member").level : fielded
   }
   // In the Training Ground (and the tutorial) the team cannot fall (only the fire hurts, and never to the end).
   const objectiveKind = tuning.challenges[resources.challenge.get()].objective.kind
   const training = tuning.waves.enabled && (objectiveKind === "training" || objectiveKind === "tutorial")
   // Enemies a warder's tether holds take only a share (see `features/wards.ts`).
-  const warded = wardedTaken(tuning, queries.wards.each().map((entity) => ({ kind: queries.wards.data.enemy.get(entity).kind, ward: queries.wards.data.ward.get(entity) })))
+  const warded = wardedTaken(tuning, matches(queries.wards).map((entity) => ({ kind: queries.wards.read(entity, "enemy").kind, ward: queries.wards.read(entity, "ward") })))
   const dead = new Set<number>()
   let kills = 0
   let energy = 0
@@ -370,106 +372,105 @@ export const ApplyDamage = Game.System("Shooter/ApplyDamage", {
     const found = queries.damageable.get(damage.target)
     if (!found.ok) {
       const benched = queries.benched.get(damage.target)
-      if (benched.ok && damage.blow.periodic) burnOnBench(tuning, benched.value, queries.benched.data, damage.blow, levelGap(tuning, queries.benched.data.member.get(benched.value).level, enemyLevel).taken)
+      if (benched.ok && damage.blow.periodic) burnOnBench(tuning, benched.value, queries.benched, damage.blow, levelGap(tuning, queries.benched.read(benched.value, "member").level, enemyLevel).taken)
       continue
     }
-    if (dead.has(found.value.id)) continue
+    if (dead.has(found.value)) continue
     const entity = found.value
-    const { data } = queries.damageable
-    if (data.hurtbox.get(entity).faction === damage.faction) continue
+    if (queries.damageable.read(entity, "hurtbox").faction === damage.faction) continue
     const { blow } = damage
-    const invulnerable = data.invulnerable.get(entity).remaining
+    const invulnerable = queries.damageable.read(entity, "invulnerable").remaining
     if (invulnerable > 0 && !blow.periodic) continue
     const guard = resources.guard.get()
-    if (plateTakes(guard, data.player.has(entity), damage.faction, blow.periodic) && guard.effect !== null) {
+    if (plateTakes(guard, queries.damageable.read(entity, "player") !== undefined, damage.faction, blow.periodic) && guard.effect !== null) {
       resources.guard.set({ ...guard, plates: guard.plates - 1 })
       // Untouchable for the usual moment after, so one flurry does not spend every plate.
-      data.invulnerable.set(entity, { remaining: tuning.player.hitInvulnerability })
+      queries.damageable.write(entity, "invulnerable", { remaining: tuning.player.hitInvulnerability })
       hitStop = Math.max(hitStop, guard.effect.hitStop)
-      commands.spawnIn(RunScope, Game.Command.spawn([PlateShatter, { at: data.position.get(entity), attacker: blow.source?.attacker ?? null, effect: guard.effect, atk: guard.atk, charges: guard.charges }]))
+      commands.spawnIn(RunScope, Game.Command.spawn([PlateShatter, { at: queries.damageable.read(entity, "position"), attacker: blow.source?.attacker ?? null, effect: guard.effect, atk: guard.atk, charges: guard.charges }]))
       continue
     }
 
-    const health = data.health.get(entity)
+    const health = queries.damageable.read(entity, "health")
     const holder = blow.source === null ? undefined : queries.holders.get(blow.source.attacker)
-    const state = data.state.get(entity).current
-    const held = (data.stunned.get(entity)?.remaining ?? 0) > 0 || (data.poise.get(entity)?.broken ?? 0) > 0
-    const wielder = holder?.ok === true ? queries.holders.data.health.get(holder.value) : undefined
-    const bonus = holder?.ok === true ? damageBonusPercent(queries.holders.data.passives.get(holder.value), blow.source?.move, { ...health, state: state?.id ?? null, held }, wielder) : 0
+    const state = queries.damageable.read(entity, "state").current
+    const held = (queries.damageable.read(entity, "stunned")?.remaining ?? 0) > 0 || (queries.damageable.read(entity, "poise")?.broken ?? 0) > 0
+    const wielder = holder?.ok === true ? queries.holders.read(holder.value, "health") : undefined
+    const bonus = holder?.ok === true ? damageBonusPercent(queries.holders.read(holder.value, "passives"), blow.source?.move, { ...health, state: state?.id ?? null, held }, wielder) : 0
     // What her trade-offs cost: blows on her deal more (see `damageTakenPercent`).
-    const passives = data.passives.get(entity)
-    const cost = data.player.has(entity) && passives !== undefined ? damageTakenPercent(passives) : 0
-    const enemy = data.enemy.get(entity)?.kind
-    const affinity = blow.element === null ? undefined : data.affinities.get(entity)[blow.element.id]
+    const passives = queries.damageable.read(entity, "passives")
+    const cost = queries.damageable.read(entity, "player") !== undefined && passives !== undefined ? damageTakenPercent(passives) : 0
+    const enemy = queries.damageable.read(entity, "enemy")?.kind
+    const affinity = blow.element === null ? undefined : queries.damageable.read(entity, "affinities")[blow.element.id]
     const factor = blow.element === null ? 1 : affinityDamage(tuning, affinity)
     // The blow's element takes hold (a burn only burns): its state, bursting another first (see `afflict`).
     const afflicted = blow.element !== null && !blow.periodic ? afflict(tuning, state, blow.element, blow.charges, affinity) : null
     // A broken enemy takes more (see `Tuning.breaking`).
     // Armor (see `ArmorSpec`) holds until the break bar fills: a share of the damage, and no push.
-    const armored = enemy !== undefined && tuning.enemies[enemy].armor !== null && !((data.poise.get(entity)?.broken ?? 0) > 0)
+    const armored = enemy !== undefined && tuning.enemies[enemy].armor !== null && !((queries.damageable.read(entity, "poise")?.broken ?? 0) > 0)
     const armor = armored ? tuning.enemies[enemy].armor!.taken : 1
-    const broken = armor * ((data.poise.get(entity)?.broken ?? 0) > 0 ? tuning.breaking.damageTaken : 1)
-    const member = data.member.get(entity)
+    const broken = armor * ((queries.damageable.read(entity, "poise")?.broken ?? 0) > 0 ? tuning.breaking.damageTaken : 1)
+    const member = queries.damageable.read(entity, "member")
     const gap = damage.faction === "enemy"
       ? (member !== undefined ? levelGap(tuning, member.level, enemyLevel).taken : 1)
       : enemy !== undefined ? levelGap(tuning, dealerLevel(blow), enemyLevel).dealt : 1
     // A soaked dealer's blows are weaker (not its burns: a burn's strength was set as it caught).
     const dealer = blow.source === null || blow.periodic ? undefined : queries.dealers.get(blow.source.attacker)
-    const soaked = dealer?.ok === true ? stateDamage(tuning, queries.dealers.data.state.get(dealer.value)) : 1
+    const soaked = dealer?.ok === true ? stateDamage(tuning, queries.dealers.read(dealer.value, "state")) : 1
     // Under the team's mantle of wind, blows on the one on the field land weaker (see `features/windwall.ts`).
-    const mantled = mantleTaken(resources.mantle.get(), data.player.has(entity), damage.faction, blow.periodic)
-    const amount = damageTaken(tuning, blow.damage * (1 + bonus / 100) * (1 + cost / 100) * factor * broken * gap * soaked * mantled * (warded.get(entity.id) ?? 1), data.stats.get(entity).def)
+    const mantled = mantleTaken(resources.mantle.get(), queries.damageable.read(entity, "player") !== undefined, damage.faction, blow.periodic)
+    const amount = damageTaken(tuning, blow.damage * (1 + bonus / 100) * (1 + cost / 100) * factor * broken * gap * soaked * mantled * (warded.get(entity) ?? 1), queries.damageable.read(entity, "stats").def)
     // A dummy that never falls keeps its health (the blow still shows); a training team keeps one point of it.
-    let current = data.immortal.has(entity)
+    let current = queries.damageable.read(entity, "immortal") !== undefined
       ? health.current
-      : training && data.player.has(entity) ? Math.max(Math.min(1, health.current), health.current - amount) : Math.max(0, health.current - amount)
+      : training && queries.damageable.read(entity, "player") !== undefined ? Math.max(Math.min(1, health.current), health.current - amount) : Math.max(0, health.current - amount)
     // A second wind (the Survival slot's): once a run, a blow that would fell her leaves her standing, untouchable a moment.
-    const wind = data.player.has(entity) && member !== undefined && passives !== undefined ? secondWindPercent(passives) : null
+    const wind = queries.damageable.read(entity, "player") !== undefined && member !== undefined && passives !== undefined ? secondWindPercent(passives) : null
     const slot = member !== undefined ? member.slot : -1
     let caught = false
     if (current <= 0 && wind !== null && !resources.secondWinds.get().includes(slot)) {
       current = Math.max(1, (health.max * wind) / 100)
       caught = true
       resources.secondWinds.set([...resources.secondWinds.get(), slot])
-      events.heal.emit({ at: data.position.get(entity), amount: current })
+      events.heal.emit({ at: queries.damageable.read(entity, "position"), amount: current })
     }
     // Only landed attacks and specials charge energy; damage and level do not set the award.
-    const landed = data.immortal.has(entity) ? Math.min(amount, health.current) : health.current - current
-    if (landed > 0 && blow.charges && !blow.periodic && blow.energyAction !== undefined && data.hurtbox.get(entity).faction === "enemy") {
+    const landed = queries.damageable.read(entity, "immortal") !== undefined ? Math.min(amount, health.current) : health.current - current
+    if (landed > 0 && blow.charges && !blow.periodic && blow.energyAction !== undefined && queries.damageable.read(entity, "hurtbox").faction === "enemy") {
       const action = blow.energyAction
       const entry = ledger[action.key] ?? { targets: [], gained: 0, expires: now + 60 }
-      if (!entry.targets.includes(Game.Entity.handle(entity.id, Health))) {
+      if (!entry.targets.includes(Game.Entity.handle(entity, Health))) {
         const gain = Math.max(0, Math.min(action.base / Ops.pow(2, entry.targets.length), action.base * tuning.energy.targetCap - entry.gained))
         energy += gain
-        ledger[action.key] = { ...entry, targets: [...entry.targets, Game.Entity.handle(entity.id, Health)], gained: entry.gained + gain }
+        ledger[action.key] = { ...entry, targets: [...entry.targets, Game.Entity.handle(entity, Health)], gained: entry.gained + gain }
       }
     }
-    data.health.set(entity, { current, max: health.max })
+    queries.damageable.write(entity, "health", { current, max: health.max })
     if (!blow.periodic) {
-      data.flash.set(entity, { remaining: tuning.feedback.hitFlash })
+      queries.damageable.write(entity, "flash", { remaining: tuning.feedback.hitFlash })
       // One mistake costs one hit: the player is briefly untouchable afterwards.
-      if (data.player.has(entity)) {
-        data.invulnerable.set(entity, { remaining: tuning.player.hitInvulnerability * (caught ? 2 : 1) })
+      if (queries.damageable.read(entity, "player") !== undefined) {
+        queries.damageable.write(entity, "invulnerable", { remaining: tuning.player.hitInvulnerability * (caught ? 2 : 1) })
         hitStop = Math.max(hitStop, tuning.feedback.hitStopOnPlayerHit)
       }
       // A swept body is light: pushed further (see `elementRules.swept`).
       const light = (afflicted?.state ?? state)?.id === "swept" ? tuning.elements.swept.knockback : 1
-      const push = armored ? 0 : blow.knockback * knockbackTaken(tuning, enemy, data.enemy.get(entity)?.champion === true, member?.character, traitsIn(passives).weight) * light
-      data.knockback.update(entity, (current) => ({ x: current.x + damage.direction.x * push, y: current.y + damage.direction.y * push }))
+      const push = armored ? 0 : blow.knockback * knockbackTaken(tuning, enemy, queries.damageable.read(entity, "enemy")?.champion === true, member?.character, traitsIn(passives).weight) * light
+      queries.damageable.update(entity, "knockback", (current) => ({ x: current.x + damage.direction.x * push, y: current.y + damage.direction.y * push }))
       // Each landed blow pauses the game for its own hit-stop (heavier moves longer).
       if (enemy !== undefined) hitStop = Math.max(hitStop, blow.hitStop)
     }
 
-    const at = data.position.get(entity)
+    const at = queries.damageable.read(entity, "position")
     const killed = current <= 0
     events.hit.emit({
       source: blow.source,
-      entity: Game.Entity.handle(entity.id, Health),
+      entity: Game.Entity.handle(entity, Health),
       at,
       direction: damage.direction,
       amount,
       // An enemy's side, even turned (see `Turned`): a blow on it is never one on the team (tallies, falls, the hurt).
-      faction: enemy !== undefined ? "enemy" : data.hurtbox.get(entity).faction,
+      faction: enemy !== undefined ? "enemy" : queries.damageable.read(entity, "hurtbox").faction,
       killed,
       heavy: blow.heavy,
       periodic: blow.periodic,
@@ -477,32 +478,32 @@ export const ApplyDamage = Game.System("Shooter/ApplyDamage", {
       state: state?.id ?? null
     })
     // The state it held bursts, even on the blow that ends it; the new state holds on a body that survives.
-    const side = data.hurtbox.get(entity).faction
+    const side = queries.damageable.read(entity, "hurtbox").faction
     if (afflicted?.burst != null) {
-      commands.spawnIn(RunScope, Game.Command.spawn([StateBurst, { at, state: afflicted.burst, target: entity.id, side, by: damage.faction, direction: damage.direction }]))
+      commands.spawnIn(RunScope, Game.Command.spawn([StateBurst, { at, state: afflicted.burst, target: entity, side, by: damage.faction, direction: damage.direction }]))
     }
     if (afflicted !== null && !killed) {
-      data.state.set(entity, { current: afflicted.state })
+      queries.damageable.write(entity, "state", { current: afflicted.state })
       if (afflicted.state !== null && afflicted.state.id !== state?.id) events.reaction.emit({ at, kind: "apply", state: afflicted.state.id, faction: damage.faction })
     }
     // A blow on a charged body arcs on to the next (an arc or a burn never does).
     const charged = afflicted === null ? state : afflicted.state
     if (!blow.periodic && !blow.arc && damage.faction !== null && charged?.id === "charged" && charged.nextTick <= 0 && amount > 0) {
-      commands.spawnIn(RunScope, Game.Command.spawn([Arc, { from: entity.id, at, side, by: damage.faction, damage: blow.damage * tuning.elements.charged.arcShare, atk: charged.atk, charges: false }]))
-      if (!killed) data.state.set(entity, { current: { ...charged, nextTick: tuning.elements.charged.arcEvery } })
+      commands.spawnIn(RunScope, Game.Command.spawn([Arc, { from: entity, at, side, by: damage.faction, damage: blow.damage * tuning.elements.charged.arcShare, atk: charged.atk, charges: false }]))
+      if (!killed) queries.damageable.write(entity, "state", { current: { ...charged, nextTick: tuning.elements.charged.arcEvery } })
     }
     if (!killed) continue
 
-    dead.add(entity.id)
-    events.death.emit({ at, faction: data.hurtbox.get(entity).faction, enemy, atk: data.stats.get(entity).atk })
+    dead.add(entity)
+    events.death.emit({ at, faction: queries.damageable.read(entity, "hurtbox").faction, enemy, atk: queries.damageable.read(entity, "stats").atk })
     // A fallen team member stays (out of the fight); everything else is gone.
-    if (data.player.has(entity)) data.state.set(entity, { current: null })
+    if (queries.damageable.read(entity, "player") !== undefined) queries.damageable.write(entity, "state", { current: null })
     else commands.despawn(entity)
-    if (data.hurtbox.get(entity).faction === "enemy") {
+    if (queries.damageable.read(entity, "hurtbox").faction === "enemy") {
       kills += 1
       hitStop = Math.max(hitStop, tuning.feedback.hitStopOnKill)
     }
-    const respawns = data.respawns.get(entity)
+    const respawns = queries.damageable.read(entity, "respawns")
     if (respawns !== undefined && enemy !== undefined) {
       commands.spawnIn(RunScope, respawnOf(enemy, respawns))
     }
@@ -510,11 +511,10 @@ export const ApplyDamage = Game.System("Shooter/ApplyDamage", {
   if (kills > 0) resources.stats.update((stats) => ({ ...stats, kills: stats.kills + kills }))
   resources.energyLedger.set(ledger)
   if (energy > 0) {
-    const { data } = queries.energies
-    for (const entity of queries.energies.each()) {
-      if (data.health.get(entity).current <= 0) continue
-      const gained = (data.player.has(entity) ? energy : energy * tuning.team.benchEnergyShare) * traitsIn(data.passives.get(entity)).energy
-      data.energy.update(entity, ({ current }) => ({ current: Math.min(tuning.energy.max, current + gained) }))
+    for (const entity of matches(queries.energies)) {
+      if (queries.energies.read(entity, "health").current <= 0) continue
+      const gained = (queries.energies.read(entity, "player") !== undefined ? energy : energy * tuning.team.benchEnergyShare) * traitsIn(queries.energies.read(entity, "passives")).energy
+      queries.energies.update(entity, "energy", ({ current }) => ({ current: Math.min(tuning.energy.max, current + gained) }))
     }
   }
   if (hitStop > 0) resources.hitStop.update(({ remaining }) => ({ remaining: Math.max(remaining, hitStop) }))
@@ -523,16 +523,16 @@ export const ApplyDamage = Game.System("Shooter/ApplyDamage", {
 /** A burn on a team member on the bench: it lands like any burn (her DEF), and she falls when it ends her. */
 const burnOnBench = (
   tuning: TuningValue,
-  entity: QueryEntity<typeof Game.schema, typeof Benched>,
-  data: QueryData<typeof Benched>,
+  entity: QueryMatch<typeof Benched>,
+  benched: QueryHandle<typeof Benched>,
   struck: Blow,
   gap: number
 ): void => {
-  const health = data.health.get(entity)
+  const health = benched.read(entity, "health")
   if (health.current <= 0) return
-  const current = Math.max(0, health.current - damageTaken(tuning, struck.damage * gap, data.stats.get(entity).def))
-  data.health.set(entity, { current, max: health.max })
-  if (current <= 0) data.state.set(entity, { current: null })
+  const current = Math.max(0, health.current - damageTaken(tuning, struck.damage * gap, benched.read(entity, "stats").def))
+  benched.write(entity, "health", { current, max: health.max })
+  if (current <= 0) benched.write(entity, "state", { current: null })
 }
 
 /** Counts a hit-stop down; gameplay resumes once it reaches zero (see `frozen`). */
@@ -553,15 +553,18 @@ export const TickCombatTimers = Game.System("Shooter/TickCombatTimers", {
   resources: { time: Game.System.readResource(Time) }
 }, ({ queries, resources }) => {
   const dt = resources.time.get().dt
-  const invulnerable = queries.invulnerable.data.invulnerable
-  for (const entity of queries.invulnerable.each()) {
-    const remaining = invulnerable.get(entity).remaining
-    if (remaining > 0) invulnerable.set(entity, { remaining: Math.max(0, remaining - dt) })
+  // Each body on its own, so in any order (see `matches`).
+  for (const { count, invulnerable } of queries.invulnerable.each()) {
+    for (let i = 0; i < count; i++) {
+      const { remaining } = invulnerable[i]!
+      if (remaining > 0) invulnerable[i] = { remaining: Math.max(0, remaining - dt) }
+    }
   }
-  const flash = queries.flashes.data.flash
-  for (const entity of queries.flashes.each()) {
-    const remaining = flash.get(entity).remaining
-    if (remaining > 0) flash.set(entity, { remaining: Math.max(0, remaining - dt) })
+  for (const { count, flash } of queries.flashes.each()) {
+    for (let i = 0; i < count; i++) {
+      const { remaining } = flash[i]!
+      if (remaining > 0) flash[i] = { remaining: Math.max(0, remaining - dt) }
+    }
   }
 })
 
@@ -572,12 +575,12 @@ export const DecayKnockback = Game.System("Shooter/DecayKnockback", {
 }, ({ queries, resources }) => {
   const tuning = resources.tuning.get()
   const dt = resources.time.get().dt
-  const { data } = queries.pushed
-  for (const entity of queries.pushed.each()) {
-    const current = data.knockback.get(entity)
-    if (current.x !== 0 || current.y !== 0) {
-      const next = scale(current, Ops.exp(-pushDecay(tuning, data.state.get(entity)?.current) * dt))
-      data.knockback.set(entity, Ops.hypot(next.x, next.y) < 0.5 ? { x: 0, y: 0 } : next)
+  for (const { count, knockback, state } of queries.pushed.each()) {
+    for (let i = 0; i < count; i++) {
+      const current = knockback[i]!
+      if (current.x === 0 && current.y === 0) continue
+      const next = scale(current, Ops.exp(-pushDecay(tuning, state?.[i]?.current) * dt))
+      knockback[i] = Ops.hypot(next.x, next.y) < 0.5 ? { x: 0, y: 0 } : next
     }
   }
 })

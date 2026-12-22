@@ -1,3 +1,6 @@
+import * as Command from "@typeonce/ritmo/Command"
+import * as Inspector from "@typeonce/ritmo/Inspector"
+import { matches } from "../src/features/matches.ts"
 import { describe, expect, it } from "vitest"
 
 import { defaultTuning, tuningWith } from "../src/config/tuning.ts"
@@ -12,7 +15,7 @@ describe("finding the way around walls", () => {
     // A wall between them, wider than the chaser could slide along; it chases straight at her.
     const tuning = tuningWith({ enemies: { chaser: { behavior: { kind: "chase", stopDistance: 50 }, attacks: [] } } })
     const run = start({ tuning })
-    const Place = Game.System("Test/WallAndChaser", { commands: Game.System.commands(Game.System.spawns(Enemy, ...EnemyOptionalParts, Wall)) }, ({ commands }) => {
+    const Place = Game.System("Test/WallAndChaser", { commands: Command.allow(Command.spawns(Enemy, ...EnemyOptionalParts, Wall)) }, ({ commands }) => {
       commands.spawnIn(RunScope, Game.Command.spawn([Wall, { minX: center.x + 100, minY: center.y - 260, maxX: center.x + 130, maxY: center.y + 260 }]))
       commands.spawnIn(RunScope, makeEnemy(tuning, "chaser", { x: center.x + 300, y: center.y }))
     })
@@ -23,12 +26,12 @@ describe("finding the way around walls", () => {
         player: Game.Query({ selection: { position: Game.Query.read(Position) }, with: [Player] })
       }
     }, ({ queries }) => {
-      const at = queries.chaser.data.position.get(queries.chaser.each()[0]!)
-      const player = queries.player.data.position.get(queries.player.each()[0]!)
+      const at = queries.chaser.read(matches(queries.chaser)[0]!, "position")
+      const player = queries.player.read(matches(queries.player)[0]!, "position")
       return Math.hypot(at.x - player.x, at.y - player.y)
     })
     run.step(steps(6))
-    expect(run.runtime.inspect(Distance)).toBeLessThan(80)
+    expect(Inspector.run(run.runtime, Distance)).toBeLessThan(80)
   })
 
   describe("getting out of a corner", () => {
@@ -39,12 +42,12 @@ describe("finding the way around walls", () => {
     ]
     const Enemies = Game.Inspector("Test/CornerEnemy", {
       queries: { enemy: Game.Query({ selection: { position: Game.Query.read(Position) }, with: [Enemy] }) }
-    }, ({ queries }) => queries.enemy.data.position.get(queries.enemy.each()[0]!))
+    }, ({ queries }) => queries.enemy.read(matches(queries.enemy)[0]!, "position"))
 
     /** Puts the L and one enemy of `kind` in its inside corner; after `seconds`, how far up it got (the lowest y from her), where it ended (x from her: below 100, on her side of the wall), and how near her. */
     const fromCorner = (tuning: Tuning, kind: "charger" | "shooter" | "chaser", seconds: number, top = -200) => {
       const run = start({ tuning })
-      const Place = Game.System("Test/CornerAndEnemy", { commands: Game.System.commands(Game.System.spawns(Enemy, ...EnemyOptionalParts, Wall)) }, ({ commands }) => {
+      const Place = Game.System("Test/CornerAndEnemy", { commands: Command.allow(Command.spawns(Enemy, ...EnemyOptionalParts, Wall)) }, ({ commands }) => {
         for (const wall of corner(center, top)) commands.spawnIn(RunScope, Game.Command.spawn([Wall, wall]))
         commands.spawnIn(RunScope, makeEnemy(tuning, kind, { x: center.x + 160, y: center.y + 70 }))
       })
@@ -52,9 +55,9 @@ describe("finding the way around walls", () => {
       let highest = Infinity
       for (let step = 0; step < steps(seconds); step++) {
         run.step()
-        highest = Math.min(highest, run.runtime.inspect(Enemies).y - center.y)
+        highest = Math.min(highest, Inspector.run(run.runtime, Enemies).y - center.y)
       }
-      const at = run.runtime.inspect(Enemies)
+      const at = Inspector.run(run.runtime, Enemies)
       return { highest, side: at.x - center.x, distance: Math.hypot(at.x - center.x, at.y - center.y) }
     }
 

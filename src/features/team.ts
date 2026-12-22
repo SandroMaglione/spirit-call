@@ -13,6 +13,8 @@
  * is dropped. Her cooldowns run on (`TickBench`), and she gains a share of
  * the energy the one on the field earns (`ApplyDamage`).
  */
+import * as Command from "@typeonce/ritmo/Command"
+import { matches } from "./matches.ts"
 import type { Vec2 } from "@typeonce/ritmo-math/Vec2"
 import { teamSize } from "../content/characters.ts"
 import type { CharacterId } from "../content/characters.ts"
@@ -107,7 +109,7 @@ export const fieldParts = (tuning: TuningValue, member: { readonly character: Ch
 /** Spawns the team (`Team`, at most `teamSize`), the first one on the field at the arena's center. */
 export const SpawnTeam = Game.System("Shooter/SpawnTeam", {
   resources: { tuning: Game.System.readResource(Tuning), team: Game.System.readResource(Team) },
-  commands: Game.System.commands(Game.System.spawns(Player))
+  commands: Command.allow(Command.spawns(Player))
 }, ({ resources, commands }) => {
   const tuning = resources.tuning.get()
   const at = { x: tuning.arena.width / 2, y: tuning.arena.height / 2 }
@@ -129,11 +131,10 @@ export const TickBench = Game.System("Shooter/TickBench", {
   if (wait > 0) resources.teamSwitch.set({ cooldown: Math.max(0, wait - dt) })
   const held = resources.arrival.get().remaining
   if (held > 0) resources.arrival.set({ remaining: Math.max(0, held - dt) })
-  const { data } = queries.bench
-  for (const entity of queries.bench.each()) {
-    const slots = data.skills.get(entity)
+  for (const entity of matches(queries.bench)) {
+    const slots = queries.bench.read(entity, "skills")
     if (Object.values(slots).every((slot) => slot.cooldown <= 0)) continue
-    data.skills.set(entity, bySlot((slot) => ({ ...slots[slot], cooldown: Math.max(0, slots[slot].cooldown - dt) })))
+    queries.bench.write(entity, "skills", bySlot((slot) => ({ ...slots[slot], cooldown: Math.max(0, slots[slot].cooldown - dt) })))
   }
 })
 
@@ -189,47 +190,46 @@ export const SwitchCharacter = Game.System("Shooter/SwitchCharacter", {
     arrival: Game.System.writeResource(Arrival)
   },
   events: { action: Game.System.writeEvent(Action) },
-  commands: Game.System.commands(Game.System.inserts(...FieldParts, BasicAttack), Game.System.removes(...FieldParts))
+  commands: Command.allow(Command.inserts(...FieldParts, BasicAttack), Command.removes(...FieldParts))
 }, ({ queries, resources, events, commands }) => {
-  const [field] = queries.field.each()
+  const [field] = matches(queries.field)
   if (field === undefined) return
   const tuning = resources.tuning.get()
-  const { data } = queries.field
-  const slot = data.member.get(field).slot
-  const dash = data.dash.get(field)
-  const members = queries.members.each().map((entity) => ({
+  const slot = queries.field.read(field, "member").slot
+  const dash = queries.field.read(field, "dash")
+  const members = matches(queries.members).map((entity) => ({
     entity,
-    slot: queries.members.data.member.get(entity).slot,
-    character: queries.members.data.member.get(entity).character,
-    alive: queries.members.data.health.get(entity).current > 0
+    slot: queries.members.read(entity, "member").slot,
+    character: queries.members.read(entity, "member").character,
+    alive: queries.members.read(entity, "health").current > 0
   }))
-  const fell = data.health.get(field).current <= 0
+  const fell = queries.field.read(field, "health").current <= 0
   let incoming: (typeof members)[number] | undefined
   if (fell) incoming = nextAlive(members, slot)
   else {
     const wanted = resources.controls.get().switchTo
     const frozen = resources.hitStop.get().remaining > 1e-9
-    if (wanted === null || wanted === slot || frozen || dash.remaining > 0 || data.airborne.has(field) || resources.teamSwitch.get().cooldown > 0) return
+    if (wanted === null || wanted === slot || frozen || dash.remaining > 0 || queries.field.read(field, "airborne") !== undefined || resources.teamSwitch.get().cooldown > 0) return
     incoming = members.find((member) => member.slot === wanted && member.alive)
     if (incoming === undefined) return
   }
 
-  const at = data.position.get(field)
+  const at = queries.field.read(field, "position")
   // After a fall she is held while the one who fell goes down (see `Arrival`); her protection counts from when she steps in.
   const beat = fell ? tuning.team.fallBeat.seconds : 0
-  const invulnerable = Math.max(data.invulnerable.get(field).remaining, fell ? beat + tuning.team.fallProtection : 0)
+  const invulnerable = Math.max(queries.field.read(field, "invulnerable").remaining, fell ? beat + tuning.team.fallProtection : 0)
   const carried: Carried = {
-    motion: { previous: data.previous.get(field), velocity: data.velocity.get(field), invulnerable },
-    aim: data.aim.get(field),
-    facing: data.facing.get(field).direction,
+    motion: { previous: queries.field.read(field, "previous"), velocity: queries.field.read(field, "velocity"), invulnerable },
+    aim: queries.field.read(field, "aim"),
+    facing: queries.field.read(field, "facing").direction,
     dash: { ...dash, remaining: 0, buffered: 0 }
   }
   // The body leaves the one on the field (the same components any body has), and her attack is interrupted.
-  const outgoing = data.member.get(field)
+  const outgoing = queries.field.read(field, "member")
   commands.remove(field, ...FieldParts)
   if (fell) events.action.emit({ kind: "fall", at, character: outgoing.character, facing: carried.facing })
   if (incoming === undefined) return
-  commands.insert(field, [BasicAttack, initialBasicAttack({ attack: data.basicAttack.get(field).attack })])
+  commands.insert(field, [BasicAttack, initialBasicAttack({ attack: queries.field.read(field, "basicAttack").attack })])
   commands.insert(incoming.entity, ...fieldParts(tuning, incoming, at, carried))
   resources.teamSwitch.set({ cooldown: tuning.team.switchCooldown })
   // After a fall, a beat: the enemies slow to a crawl while the one who fell goes down, and the one coming in stands held.

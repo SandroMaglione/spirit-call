@@ -6,6 +6,8 @@
  * and thrown back every tick (`UpdateBarriers`): off a wall to the side
  * they came from, out of a ring.
  */
+import * as Command from "@typeonce/ritmo/Command"
+import { matches } from "./matches.ts"
 import { normalizeOr, scale, subtract, type Vec2 } from "@typeonce/ritmo-math/Vec2"
 import * as Ops from "@typeonce/ritmo/Ops"
 import { Barrier, Cast, Damage, Game, Health, Hitbox, Hurtbox, Invulnerable, Position, RunScope, Time } from "../schema.ts"
@@ -47,7 +49,7 @@ export const barrierMeets = (barrier: BarrierValue, origin: Vec2, delta: Vec2, r
 /** Barriers cast: a wall across her aim, ahead of her; a ring around her, its gust throwing what is inside out to it. */
 export const CastBarriers = Game.System("Shooter/CastBarriers", {
   events: { cast: Game.System.readEvent(Cast) },
-  commands: Game.System.commands(Game.System.spawns(Hitbox, Barrier))
+  commands: Command.allow(Command.spawns(Hitbox, Barrier))
 }, ({ events, commands }) => {
   for (const cast of events.cast.all()) {
     const effect = cast.effect
@@ -79,13 +81,11 @@ export const UpdateBarriers = Game.System("Shooter/UpdateBarriers", {
   },
   resources: { time: Game.System.readResource(Time) },
   events: { damage: Game.System.writeEvent(Damage) },
-  commands: Game.System.commands(Game.System.despawns(Barrier))
+  commands: Command.allow(Command.despawns(Barrier))
 }, ({ queries, resources, events, commands }) => {
   const dt = resources.time.get().dt
-  const { data } = queries.barriers
-  const bodies = queries.bodies.data
-  for (const entity of queries.barriers.each()) {
-    const barrier = data.barrier.get(entity)
+  for (const entity of matches(queries.barriers)) {
+    const barrier = queries.barriers.read(entity, "barrier")
     const remaining = barrier.remaining - dt
     if (remaining <= 0) {
       commands.despawn(entity)
@@ -95,12 +95,12 @@ export const UpdateBarriers = Game.System("Shooter/UpdateBarriers", {
     if (nextTick <= 1e-9) {
       nextTick += barrier.effect.tick
       const { shape } = barrier
-      for (const body of queries.bodies.each()) {
-        const hurtbox = bodies.hurtbox.get(body)
+      for (const body of matches(queries.bodies)) {
+        const hurtbox = queries.bodies.read(body, "hurtbox")
         if (hurtbox.faction === barrier.faction) continue
-        const invulnerable = bodies.invulnerable.get(body)
+        const invulnerable = queries.bodies.read(body, "invulnerable")
         if (invulnerable !== undefined && invulnerable.remaining > 0) continue
-        const at = bodies.position.get(body)
+        const at = queries.bodies.read(body, "position")
         if (barrierGap(shape, at) > hurtbox.radius + barrier.effect.thickness / 2) continue
         const direction = shape.kind === "ring"
           ? normalizeOr(subtract(at, shape.center), { x: 1, y: 0 })
@@ -109,9 +109,9 @@ export const UpdateBarriers = Game.System("Shooter/UpdateBarriers", {
             const side = (at.x - shape.from.x) * across.x + (at.y - shape.from.y) * across.y
             return side >= 0 ? across : scale(across, -1)
           })()
-        events.damage.emit({ target: Game.Entity.handle(body.id, Health), faction: barrier.faction, direction, blow: barrier.blow })
+        events.damage.emit({ target: Game.Entity.handle(body, Health), faction: barrier.faction, direction, blow: barrier.blow })
       }
     }
-    data.barrier.set(entity, { ...barrier, remaining, nextTick })
+    queries.barriers.write(entity, "barrier", { ...barrier, remaining, nextTick })
   }
 })

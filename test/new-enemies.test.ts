@@ -1,3 +1,6 @@
+import * as Command from "@typeonce/ritmo/Command"
+import * as Inspector from "@typeonce/ritmo/Inspector"
+import { matches } from "../src/features/matches.ts"
 import * as Random from "@typeonce/ritmo/Random"
 import { describe, expect, it } from "vitest"
 import type { Vec2 } from "@typeonce/ritmo-math/Vec2"
@@ -24,25 +27,24 @@ const World = Game.Inspector("Test/NewEnemies", {
     pending: Game.Query({ selection: { pending: Game.Query.read(PendingSpawn) } })
   }
 }, ({ queries }) => {
-  const [player] = queries.player.each()
-  const { data } = queries.enemies
+  const [player] = matches(queries.player)
   return {
-    player: player === undefined ? undefined : queries.player.data.health.get(player).current,
-    playerAt: player === undefined ? undefined : queries.player.data.position.get(player),
-    enemies: queries.enemies.each().map((entity) => ({
-      kind: data.enemy.get(entity).kind,
-      position: data.position.get(entity),
-      health: data.health.get(entity).current,
-      attacker: { ...data.attacker.get(entity), phase: data.phase.get(entity)._tag },
-      facing: data.shield.get(entity)?.facing
+    player: player === undefined ? undefined : queries.player.read(player, "health").current,
+    playerAt: player === undefined ? undefined : queries.player.read(player, "position"),
+    enemies: matches(queries.enemies).map((entity) => ({
+      kind: queries.enemies.read(entity, "enemy").kind,
+      position: queries.enemies.read(entity, "position"),
+      health: queries.enemies.read(entity, "health").current,
+      attacker: { ...queries.enemies.read(entity, "attacker"), phase: queries.enemies.read(entity, "phase")._tag },
+      facing: queries.enemies.read(entity, "shield")?.facing
     })),
-    pending: queries.pending.each().map((entity) => queries.pending.data.pending.get(entity))
+    pending: matches(queries.pending).map((entity) => queries.pending.read(entity, "pending"))
   }
 })
 
 const Pools = Game.Inspector("Test/Pools", {
   queries: { pools: Game.Query({ selection: { ground: Game.Query.read(Ground) } }) }
-}, ({ queries }) => queries.pools.each().map((entity) => queries.pools.data.ground.get(entity).element))
+}, ({ queries }) => matches(queries.pools).map((entity) => queries.pools.read(entity, "ground").element))
 
 const cursorAt = (offset: Vec2) => {
   const screen = toScreen(projection, offset)
@@ -52,11 +54,11 @@ const cursorAt = (offset: Vec2) => {
 /** Training mode with just one enemy of `kind` at `offset` from the player (carrying a shield, when `shield`). */
 const duel = (kind: EnemyKind, offset: Vec2, options: StartOptions = {}, shield = false) => {
   const run = start(options)
-  const Spawn = Game.System("Test/SpawnOne", { commands: Game.System.commands(Game.System.spawns(Enemy, ...EnemyOptionalParts)) }, ({ commands }) => {
+  const Spawn = Game.System("Test/SpawnOne", { commands: Command.allow(Command.spawns(Enemy, ...EnemyOptionalParts)) }, ({ commands }) => {
     commands.spawnIn(RunScope, makeEnemy(plainEnemies(options.tuning ?? defaultTuning), kind, { x: center.x + offset.x, y: center.y + offset.y }, 1, 1, null, false, shield))
   })
   expectOk(run.runtime.tick(Game.Schedule(ClearEnemies, Game.Schedule.applyDeferred(), Spawn, Game.Schedule.applyDeferred())))
-  return { ...run, world: () => run.runtime.inspect(World) }
+  return { ...run, world: () => Inspector.run(run.runtime, World) }
 }
 
 const stepUntil = (run: { step: (count?: number) => void }, predicate: () => boolean, limit = 900): number => {
@@ -82,7 +84,7 @@ describe("firebomber", () => {
     expect(run.world().player).toBe(swordsman.hp)
     run.step(steps(bursts) + 2)
     expect(run.world().player).toBeLessThanOrEqual(swordsman.hp - playerLoss(defaultTuning, "charger", spec.power))
-    expect(run.runtime.inspect(Pools)).toEqual(["fire"])
+    expect(Inspector.run(run.runtime, Pools)).toEqual(["fire"])
   })
 
   it("misses a player who keeps running", () => {
@@ -193,7 +195,7 @@ describe("a shielded enemy", () => {
 describe("dev spawn commands", () => {
   const Pending = Game.Inspector("Test/Pending", {
     queries: { pending: Game.Query({ selection: { pending: Game.Query.read(PendingSpawn) } }) }
-  }, ({ queries }) => queries.pending.each().map((entity) => queries.pending.data.pending.get(entity)))
+  }, ({ queries }) => matches(queries.pending).map((entity) => queries.pending.read(entity, "pending")))
 
   it("spawns a chosen type with its whole group near the player, then clears everything", () => {
     const queue = emptyDevCommands()
@@ -206,7 +208,7 @@ describe("dev spawn commands", () => {
     const apply = Game.Schedule(ApplyDevCommands, Game.Schedule.applyDeferred())
     queue.spawns.push("swarmer", "sniper")
     expectOk(runtime.tick(apply))
-    const pending = runtime.inspect(Pending)
+    const pending = Inspector.run(runtime, Pending)
     expect(pending.map((spawn) => spawn.kind).sort()).toEqual(["sniper", "swarmer", "swarmer", "swarmer", "swarmer"])
     for (const spawn of pending) {
       // Near the (default) player position at the arena center, not across the arena.
@@ -214,6 +216,6 @@ describe("dev spawn commands", () => {
     }
     queue.clear = true
     expectOk(runtime.tick(apply))
-    expect(runtime.inspect(Pending)).toEqual([])
+    expect(Inspector.run(runtime, Pending)).toEqual([])
   })
 })

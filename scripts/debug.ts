@@ -11,6 +11,7 @@
  * current entity counts.
  * Copy it and change the timelines, invariants, and questions.
  */
+import { matches } from "../src/features/matches.ts"
 import { Keyboard, Pointer } from "@typeonce/ritmo-browser"
 import { Invariant, Session } from "@typeonce/ritmo-devtools"
 
@@ -38,8 +39,8 @@ const InsideArena = Invariant.fromInspector(Game.Inspector("player inside arena"
   queries: { player: Game.Query({ selection: { position: Game.Query.read(Position) }, with: [Player] }) }
 }, ({ queries }) => {
   const { width, height } = defaultTuning.arena
-  for (const match of queries.player.each()) {
-    const { x, y } = queries.player.data.position.get(match)
+  for (const match of matches(queries.player)) {
+    const { x, y } = queries.player.read(match, "position")
     if (x < 0 || y < 0 || x > width || y > height) return `player at (${x}, ${y})`
   }
   return undefined

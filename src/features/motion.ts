@@ -1,11 +1,12 @@
 /**
  * Moving bodies with swept collision against walls.
  */
+import { matches } from "./matches.ts"
 import { overlapsCircle, type Box2 } from "@typeonce/ritmo-math/Box2"
 import { moveCircle, sweepCircle } from "@typeonce/ritmo-math/Collide2"
 import { add, normalizeOr, scale, subtract, zero, type Vec2 } from "@typeonce/ritmo-math/Vec2"
 import * as Ops from "@typeonce/ritmo/Ops"
-import type { QueryData, QueryEntity } from "@typeonce/ritmo/Query"
+import type { QueryHandle } from "@typeonce/ritmo/System"
 import type { Tuning as TuningValue } from "../config/tuning.ts"
 import type { CharacterId } from "../content/characters.ts"
 import type { EnemyKind } from "../content/enemies.ts"
@@ -21,30 +22,26 @@ const Interpolated = Game.Query({
 export const RememberPositions = Game.System("Shooter/RememberPositions", {
   queries: { entities: Interpolated }
 }, ({ queries }) => {
-  const { data } = queries.entities
-  for (const entity of queries.entities.each()) {
-    data.previous.set(entity, data.position.get(entity))
+  for (const { count, position, previous } of queries.entities.each()) {
+    for (let i = 0; i < count; i++) previous[i] = position[i]!
   }
 })
 
 export const Walls = Game.Query({ selection: { wall: Game.Query.read(Wall), low: Game.Query.optional(LowWall) } })
 
-/** A system's `Walls` query: its walls and how to read them. */
-interface WallsQuery {
-  each(): ReadonlyArray<QueryEntity<typeof Game.schema, typeof Walls>>
-  readonly data: QueryData<typeof Walls>
-}
+/** A system's `Walls` query. */
+type WallsQuery = QueryHandle<typeof Walls>
 
 export const wallBoxes = (walls: WallsQuery): Array<Box2> =>
-  walls.each().map((wall) => walls.data.wall.get(wall))
+  matches(walls).map((wall) => walls.read(wall, "wall"))
 
 /** The walls a hop does not carry her over: pillars, props, and the arena's edge (not its low walls, see `LowWall`). */
 export const tallWallBoxes = (walls: WallsQuery): Array<Box2> =>
-  walls.each().filter((wall) => !walls.data.low.has(wall)).map((wall) => walls.data.wall.get(wall))
+  matches(walls).filter((wall) => walls.read(wall, "low") === undefined).map((wall) => walls.read(wall, "wall"))
 
 /** The low walls a hop carries her over (see `LowWall`). */
 export const lowWallBoxes = (walls: WallsQuery): Array<Box2> =>
-  walls.each().filter((wall) => walls.data.low.has(wall)).map((wall) => walls.data.wall.get(wall))
+  matches(walls).filter((wall) => walls.read(wall, "low") !== undefined).map((wall) => walls.read(wall, "wall"))
 
 /** How far past a low wall a hop may carry her to land clear of it, beyond its reach. */
 const hopOvershoot = 120
@@ -123,17 +120,19 @@ export const IntegrateBodies = Game.System("Shooter/IntegrateBodies", {
   const tall = tallWallBoxes(queries.walls)
   // Enemies walk at their pace (slow motion); pushes still carry them at full speed.
   const pace = enemyPace(resources.slowMotion.get())
-  const { data } = queries.bodies
-  for (const body of queries.bodies.each()) {
-    const own = data.velocity.get(body)
-    const velocity = data.enemy.has(body) && pace !== 1 ? { x: own.x * pace, y: own.y * pace } : own
-    const knockback = data.knockback.get(body) ?? zero
-    const knockbackShare = pushShare(pushDecay(tuning, data.state.get(body)?.current), dt)
-    const vx = velocity.x + knockback.x * knockbackShare
-    const vy = velocity.y + knockback.y * knockbackShare
-    if (vx === 0 && vy === 0) continue
-    const hopping = data.airborne.get(body)?.kind === "plunge"
-    const moved = moveCircle(data.position.get(body), { x: vx * dt, y: vy * dt }, data.body.get(body).radius, { boxes: hopping ? tall : boxes })
-    data.position.set(body, moved.position)
+  // Bodies only meet walls here, so each moves on its own, in any order (see `matches`).
+  for (const bodies of queries.bodies.each()) {
+    for (let i = 0; i < bodies.count; i++) {
+      const own = bodies.velocity[i]!
+      const velocity = bodies.enemy !== undefined && pace !== 1 ? { x: own.x * pace, y: own.y * pace } : own
+      const knockback = bodies.knockback?.[i] ?? zero
+      const knockbackShare = pushShare(pushDecay(tuning, bodies.state?.[i]?.current), dt)
+      const vx = velocity.x + knockback.x * knockbackShare
+      const vy = velocity.y + knockback.y * knockbackShare
+      if (vx === 0 && vy === 0) continue
+      const hopping = bodies.airborne?.[i]?.kind === "plunge"
+      const moved = moveCircle(bodies.position[i]!, { x: vx * dt, y: vy * dt }, bodies.body[i]!.radius, { boxes: hopping ? tall : boxes })
+      bodies.position[i] = moved.position
+    }
   }
 })

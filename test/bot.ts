@@ -16,6 +16,9 @@
  * It sees nothing a player could not: an attack counts only once its
  * telegraph is up, and aimed shots where they aim now.
  */
+import * as Command from "@typeonce/ritmo/Command"
+import * as Inspector from "@typeonce/ritmo/Inspector"
+import { matches } from "../src/features/matches.ts"
 import { expectOk } from "./helpers.ts"
 import { Keyboard, Pointer } from "@typeonce/ritmo-browser"
 import type { Touch } from "@typeonce/ritmo-browser"
@@ -147,18 +150,16 @@ export const ReadBattlefield = Game.Inspector("Bot/Battlefield", {
   resources: { tuning: Game.System.readResource(TuningResource) }
 }, ({ queries, resources }): Battlefield => {
   const tuning: Tuning = resources.tuning.get()
-  const [player] = queries.player.each()
-  const playerData = queries.player.data
+  const [player] = matches(queries.player)
   const threats: Array<Threat> = []
-  const enemyData = queries.enemies.data
-  for (const entity of queries.enemies.each()) {
-    const attacker = enemyData.attacker.get(entity)
-    const phase = enemyData.phase.get(entity)._tag
-    const spec = currentAttack(tuning, enemyData.enemy.get(entity), attacker)
+  for (const entity of matches(queries.enemies)) {
+    const attacker = queries.enemies.read(entity, "attacker")
+    const phase = queries.enemies.read(entity, "phase")._tag
+    const spec = currentAttack(tuning, queries.enemies.read(entity, "enemy"), attacker)
     const area = attacker.area
     if (spec === undefined || area === null || (phase !== "windup" && phase !== "active")) continue
     // A windup can run slower than its spec at the first levels (see `windupOf`): its time left, in seconds.
-    const slower = enemyData.enemy.get(entity).windup ?? 1
+    const slower = queries.enemies.read(entity, "enemy").windup ?? 1
     const lands = phase === "windup" ? Math.max(0, spec.windup - attacker.elapsed) * slower : 0
     const seen = phase === "windup" ? attacker.elapsed : Infinity
     const ends = lands + (phase === "windup" ? spec.active : Math.max(0, spec.active - attacker.elapsed))
@@ -186,43 +187,38 @@ export const ReadBattlefield = Game.Inspector("Bot/Battlefield", {
     if (spec.kind === "call") continue
     if (spec.kind === "wave") {
       // A ring not yet sent out (one out is a hitbox, below).
-      if (phase === "windup") threats.push({ kind: "wave", center: enemyData.position.get(entity), speed: spec.speed, width: spec.width, reach: spec.reach, from: lands, seen })
+      if (phase === "windup") threats.push({ kind: "wave", center: queries.enemies.read(entity, "position"), speed: spec.speed, width: spec.width, reach: spec.reach, from: lands, seen })
       continue
     }
     if (phase === "active" && spec.kind !== "charge") continue
     threats.push({ kind: "area", area, from: lands, to: Math.max(ends, lands + 1 / 60), seen })
   }
-  const projectileData = queries.projectiles.data
-  for (const entity of queries.projectiles.each()) {
-    const projectile = projectileData.projectile.get(entity)
+  for (const entity of matches(queries.projectiles)) {
+    const projectile = queries.projectiles.read(entity, "projectile")
     if (projectile.faction !== "enemy") continue
-    threats.push({ kind: "shot", at: projectileData.position.get(entity), velocity: projectileData.velocity.get(entity), radius: projectile.radius, from: 0, range: projectile.range, seen: Infinity })
+    threats.push({ kind: "shot", at: queries.projectiles.read(entity, "position"), velocity: queries.projectiles.read(entity, "velocity"), radius: projectile.radius, from: 0, range: projectile.range, seen: Infinity })
   }
-  const lobbedData = queries.lobbed.data
-  for (const entity of queries.lobbed.each()) {
-    const lobbed = lobbedData.lobbed.get(entity)
+  for (const entity of matches(queries.lobbed)) {
+    const lobbed = queries.lobbed.read(entity, "lobbed")
     if (lobbed.faction !== "enemy") continue
     const bursts = Math.max(0, lobbed.effect.flightTime + lobbed.effect.fuse - lobbed.elapsed)
     threats.push({ kind: "area", area: { kind: "circle", center: lobbed.to, radius: lobbed.effect.radius }, from: bursts, to: bursts + blast, seen: Infinity })
   }
   // A fallen enemy's burst: its ring, once the fuse has burnt.
-  const burstData = queries.bursts.data
-  for (const entity of queries.bursts.each()) {
-    const burst = burstData.burst.get(entity)
+  for (const entity of matches(queries.bursts)) {
+    const burst = queries.bursts.read(entity, "burst")
     threats.push({ kind: "area", area: { kind: "circle", center: burst.at, radius: burst.radius }, from: burst.remaining, to: burst.remaining + blast * 2, seen: burst.fuse - burst.remaining })
   }
   // A thunder elite's discharge winding up: its ring, once it strikes.
-  const eliteData = queries.elites.data
-  for (const entity of queries.elites.each()) {
-    const charging = eliteData.elite.get(entity).charging
+  for (const entity of matches(queries.elites)) {
+    const charging = queries.elites.read(entity, "elite").charging
     if (charging === null) continue
     const discharge = tuning.elites.discharge
     threats.push({ kind: "area", area: { kind: "circle", center: charging.at, radius: discharge.radius }, from: charging.remaining, to: charging.remaining + blast * 2, seen: discharge.windup - charging.remaining })
   }
   // Fire on the floor burns whoever walks in: kept out of while it lasts.
-  const poolData = queries.pools.data
-  for (const entity of queries.pools.each()) {
-    const pool = poolData.ground.get(entity)
+  for (const entity of matches(queries.pools)) {
+    const pool = queries.pools.read(entity, "ground")
     if (pool.element !== "fire" || pool.out > 0) continue
     // A trench sunk into the floor is a box: a lane along it.
     const area: Area = pool.half === null
@@ -231,9 +227,8 @@ export const ReadBattlefield = Game.Inspector("Bot/Battlefield", {
     // A cost to walk through (it burns), not a wall: see `playOut`.
     threats.push({ kind: "area", area, from: 0, to: pool.timer === null ? Infinity : pool.timer.remaining, seen: Infinity, soft: true })
   }
-  const hitboxData = queries.hitboxes.data
-  for (const entity of queries.hitboxes.each()) {
-    const hitbox = hitboxData.hitbox.get(entity)
+  for (const entity of matches(queries.hitboxes)) {
+    const hitbox = queries.hitboxes.read(entity, "hitbox")
     if (hitbox.faction !== "enemy") continue
     if (hitbox.grows !== undefined && hitbox.area.kind === "ring") {
       const area = hitbox.area
@@ -242,20 +237,20 @@ export const ReadBattlefield = Game.Inspector("Bot/Battlefield", {
   }
   return {
     player: player === undefined ? undefined : {
-      at: playerData.position.get(player),
-      body: playerData.body.get(player).radius,
-      hurtbox: playerData.hurtbox.get(player).radius,
-      speed: playerData.stats.get(player).speed,
-      dashReady: playerData.dash.get(player).charges > 0 && playerData.dash.get(player).remaining <= 0,
-      charges: playerData.dash.get(player).charges,
-      maxCharges: dashOf(tuning, playerData.member.get(player).character, traitsIn(playerData.passives.get(player))).charges,
-      dash: dashOf(tuning, playerData.member.get(player).character, traitsIn(playerData.passives.get(player))),
-      invulnerable: playerData.invulnerable.get(player).remaining,
-      skillReady: { special: playerData.skills.get(player).special.cooldown <= 0, ultimate: playerData.skills.get(player).ultimate.cooldown <= 0 }
+      at: queries.player.read(player, "position"),
+      body: queries.player.read(player, "body").radius,
+      hurtbox: queries.player.read(player, "hurtbox").radius,
+      speed: queries.player.read(player, "stats").speed,
+      dashReady: queries.player.read(player, "dash").charges > 0 && queries.player.read(player, "dash").remaining <= 0,
+      charges: queries.player.read(player, "dash").charges,
+      maxCharges: dashOf(tuning, queries.player.read(player, "member").character, traitsIn(queries.player.read(player, "passives"))).charges,
+      dash: dashOf(tuning, queries.player.read(player, "member").character, traitsIn(queries.player.read(player, "passives"))),
+      invulnerable: queries.player.read(player, "invulnerable").remaining,
+      skillReady: { special: queries.player.read(player, "skills").special.cooldown <= 0, ultimate: queries.player.read(player, "skills").ultimate.cooldown <= 0 }
     },
-    enemies: queries.enemies.each().map((entity) => ({ id: entity.id, at: enemyData.position.get(entity) })),
+    enemies: matches(queries.enemies).map((entity) => ({ id: entity, at: queries.enemies.read(entity, "position") })),
     threats,
-    walls: queries.walls.each().map((entity) => queries.walls.data.wall.get(entity))
+    walls: matches(queries.walls).map((entity) => queries.walls.read(entity, "wall"))
   }
 })
 
@@ -481,15 +476,15 @@ export const botTouch = () => {
 const Vitals = Game.Inspector("Bot/Vitals", {
   queries: { player: Game.Query({ selection: { health: Game.Query.read(Health) }, with: [Player] }) }
 }, ({ queries }) => {
-  const [player] = queries.player.each()
-  return player === undefined ? undefined : queries.player.data.health.get(player).current
+  const [player] = matches(queries.player)
+  return player === undefined ? undefined : queries.player.read(player, "health").current
 })
 
 const Progress = Game.Inspector("Bot/Progress", { resources: { waves: Game.System.readResource(Waves) } }, ({ resources }) => resources.waves.get().phase)
 const Outcome = Game.Inspector("Bot/Outcome", { resources: { result: Game.System.readResource(RunResult) } }, ({ resources }) => resources.result.get())
 const Members = Game.Inspector("Bot/Members", {
   queries: { members: Game.Query({ selection: { member: Game.Query.read(Member), health: Game.Query.read(Health), player: Game.Query.optional(Player) } }) }
-}, ({ queries }) => queries.members.each().map((entity) => ({ ...queries.members.data.member.get(entity), health: queries.members.data.health.get(entity), active: queries.members.data.player.has(entity) })))
+}, ({ queries }) => matches(queries.members).map((entity) => ({ ...queries.members.read(entity, "member"), health: queries.members.read(entity, "health"), active: queries.members.read(entity, "player") !== undefined })))
 
 const Tallied = Game.Inspector("Bot/Tally", { resources: { stats: Game.System.readResource(Stats) } }, ({ resources }) => resources.stats.get().tally)
 
@@ -655,7 +650,7 @@ export const runBot = (run: BotRun): BotReport => {
     ...(run.twist === undefined ? {} : { twist: run.twist })
   })
   expectOk(sim.runtime.tick(sim.setup))
-  members = sim.runtime.inspect(Members)
+  members = Inspector.run(sim.runtime, Members)
   let specials = 0
   let ultimates = 0
   let breaks = 0
@@ -684,10 +679,10 @@ export const runBot = (run: BotRun): BotReport => {
   const measuredUpdate = run.probe === undefined ? Game.Schedule(sim.fixedUpdate, Measure) : Game.Schedule(sim.fixedUpdate, Measure, run.probe.system)
   if (run.enemies !== undefined) {
     const enemies = run.enemies
-    const Clear = Game.System("Bot/Clear", { queries: { enemies: Game.Query({ selection: { enemy: Game.Query.read(Enemy) } }) }, commands: Game.System.commands(Game.System.despawns(Enemy)) }, ({ queries, commands }) => {
-      for (const entity of queries.enemies.each()) commands.despawn(entity)
+    const Clear = Game.System("Bot/Clear", { queries: { enemies: Game.Query({ selection: { enemy: Game.Query.read(Enemy) } }) }, commands: Command.allow(Command.despawns(Enemy)) }, ({ queries, commands }) => {
+      for (const entity of matches(queries.enemies)) commands.despawn(entity)
     })
-    const Spawn = Game.System("Bot/Spawn", { commands: Game.System.commands(Game.System.spawns(Enemy, ...EnemyOptionalParts)) }, ({ commands }) => {
+    const Spawn = Game.System("Bot/Spawn", { commands: Command.allow(Command.spawns(Enemy, ...EnemyOptionalParts)) }, ({ commands }) => {
       const middle = { x: tuning.arena.width / 2, y: tuning.arena.height / 2 }
       for (const { kind, offset, champion } of enemies) {
         commands.spawnIn(RunScope, makeEnemy(tuning, kind, { x: middle.x + offset.x, y: middle.y + offset.y }, 1, run.enemyLevel ?? 1, champion ?? null, champion !== undefined))
@@ -695,16 +690,15 @@ export const runBot = (run: BotRun): BotReport => {
     })
     // Those starting wounded (`health`, a share of their max): a champion in a later phase.
     const Wound = Game.System("Bot/Wound", { queries: { enemies: Game.Query({ selection: { enemy: Game.Query.read(Enemy), health: Game.Query.write(Health) } }) } }, ({ queries }) => {
-      const { data } = queries.enemies
-      for (const entity of queries.enemies.each()) {
-        const share = enemies.find((entry) => entry.kind === data.enemy.get(entity).kind)?.health
-        if (share !== undefined) data.health.update(entity, (health) => ({ ...health, current: health.max * share }))
+      for (const entity of matches(queries.enemies)) {
+        const share = enemies.find((entry) => entry.kind === queries.enemies.read(entity, "enemy").kind)?.health
+        if (share !== undefined) queries.enemies.update(entity, "health", (health) => ({ ...health, current: health.max * share }))
       }
     })
     expectOk(sim.runtime.tick(Game.Schedule(Clear, Game.Schedule.applyDeferred(), Spawn, Game.Schedule.applyDeferred(), Wound)))
   }
   let last: Vec2 = { x: 0, y: 0 }
-  let health = sim.runtime.inspect(Vitals) ?? 0
+  let health = Inspector.run(sim.runtime, Vitals) ?? 0
   let hits = 0
   let damage = 0
   let dashes = 0
@@ -715,7 +709,7 @@ export const runBot = (run: BotRun): BotReport => {
     endedAt: elapsed, outcome, kills, specials, ultimates, breaks, healing: Math.round(healing),
     restored: healing / members.reduce((sum, member) => sum + member.health.max, 0), blocked,
     healthRemaining: members.reduce((sum, member) => sum + member.health.current, 0) / members.reduce((sum, member) => sum + member.health.max, 0),
-    tally: sim.runtime.inspect(Tallied)
+    tally: Inspector.run(sim.runtime, Tallied)
   })
   const total = Math.ceil(run.seconds / engine.step.dt)
   const style = run.style ?? dodger
@@ -723,7 +717,7 @@ export const runBot = (run: BotRun): BotReport => {
   let charging = 0
   let sinceCharge = 0
   for (let step = 0; step < total; step++) {
-    const field = sim.runtime.inspect(ReadBattlefield)
+    const field = Inspector.run(sim.runtime, ReadBattlefield)
     if (run.measurePressure !== false && field.player !== undefined && playOut({ ...field, player: { ...field.player, invulnerable: 0 } }, tuning, { x: 0, y: 0 }, false).danger < Infinity) pressed += 1
     // It decides every so often, holding its run in between (a dash or a swing is one press).
     move = run.still === true
@@ -774,16 +768,16 @@ export const runBot = (run: BotRun): BotReport => {
     if (move.direction.x !== 0 || move.direction.y !== 0) last = move.direction
     expectOk(sim.runtime.tick(measuredUpdate))
     run.probe?.after(sim.runtime, step)
-    members = sim.runtime.inspect(Members)
-    const now = sim.runtime.inspect(Vitals) ?? health
+    members = Inspector.run(sim.runtime, Members)
+    const now = Inspector.run(sim.runtime, Vitals) ?? health
     if (now < health) {
       hits += 1
       damage += health - now
     }
     health = now
-    const result = sim.runtime.inspect(Outcome)
+    const result = Inspector.run(sim.runtime, Outcome)
     if (run.mortal === true && result !== null) return report((step + 1) * engine.step.dt, result.cleared ? "cleared" : "defeated")
-    if (run.mortal !== true && sim.runtime.inspect(Progress) === "complete") return report((step + 1) * engine.step.dt, "cleared")
+    if (run.mortal !== true && Inspector.run(sim.runtime, Progress) === "complete") return report((step + 1) * engine.step.dt, "cleared")
   }
   return report(total * engine.step.dt, "timeout")
 }

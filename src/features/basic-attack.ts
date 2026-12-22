@@ -15,6 +15,8 @@
  * pipeline like everything else. A move's lunge
  * is an impulse on the player's knockback.
  */
+import * as Command from "@typeonce/ritmo/Command"
+import { matches } from "./matches.ts"
 import type { Box2 } from "@typeonce/ritmo-math/Box2"
 import { sweepCircle, sweepCircleCircle } from "@typeonce/ritmo-math/Collide2"
 import { scale, type Vec2 } from "@typeonce/ritmo-math/Vec2"
@@ -166,24 +168,22 @@ export const UseBasicAttack = Game.System("Shooter/UseBasicAttack", {
     arrival: Game.System.readResource(Arrival)
   },
   events: { action: Game.System.writeEvent(Action) },
-  commands: Game.System.commands(Game.System.spawns(Projectile, Disc, Lobbed, Hitbox))
+  commands: Command.allow(Command.spawns(Projectile, Disc, Lobbed, Hitbox))
 }, ({ queries, resources, events, commands }) => {
   const controls = resources.controls.get()
   const tuning = resources.tuning.get()
   const dt = resources.time.get().dt
   let moves = 0
-  const { data } = queries.player
-  const enemyData = queries.enemies.data
-  for (const entity of queries.player.each()) {
-    const position = data.position.get(entity)
-    const aim = data.aim.get(entity)
-    const current = data.basicAttack.get(entity)
-    const atk = data.stats.get(entity).atk
+  for (const entity of matches(queries.player)) {
+    const position = queries.player.read(entity, "position")
+    const aim = queries.player.read(entity, "aim")
+    const current = queries.player.read(entity, "basicAttack")
+    const atk = queries.player.read(entity, "stats").atk
     const spec: BasicAttackSpec = attackOf(tuning, current.attack)
-    const element = tuning.characters[data.member.get(entity).character].element
+    const element = tuning.characters[queries.player.read(entity, "member").character].element
     const cooldown = Math.max(0, current.cooldown - dt)
     // In the air, or held coming in after a fall, she does not attack; a press then is dropped.
-    const grounded = !data.airborne.has(entity) && resources.arrival.get().remaining <= 0
+    const grounded = queries.player.read(entity, "airborne") === undefined && resources.arrival.get().remaining <= 0
     const buffered = !grounded ? 0 : controls.attackPressed ? spec.inputBuffer : Math.max(0, current.buffered - dt)
     // Time idle since the recovery ended; the combo lapses after `comboWindow`, and ends with its last move.
     const comboTimer = cooldown > 0 ? 0 : current.comboTimer + dt
@@ -193,9 +193,9 @@ export const UseBasicAttack = Game.System("Shooter/UseBasicAttack", {
     const reloading = Math.max(0, current.reloading - dt)
     const spent = current.reloading > 0 && reloading <= 0 ? 0 : current.spent
     // Raising a guard (see `Raising`), she does not attack.
-    const ready = cooldown <= 0 && reloading <= 0 && !data.raising.has(entity) && grounded
+    const ready = cooldown <= 0 && reloading <= 0 && queries.player.read(entity, "raising") === undefined && grounded
     // A press during a dash, or just after it, is the dash strike: once per dash, cutting a recovery short.
-    const dash = data.dash.get(entity)
+    const dash = queries.player.read(entity, "dash")
     const sinceDashStrike = current.sinceDashStrike === null ? null : current.sinceDashStrike + dt
     const dashing = dash.since !== null && dash.since <= tuning.dash.duration + tuning.dash.attackWindow && (sinceDashStrike === null || sinceDashStrike > dash.since)
 
@@ -212,8 +212,8 @@ export const UseBasicAttack = Game.System("Shooter/UseBasicAttack", {
 
     // A body taken over by thunder (see `OverchargeEffect`): every blow carries it.
     // A gun driven past its limit (see `OverdriveEffect`): quicker, never reloading, every shot alight and bursting.
-    const driven = data.overdriven.get(entity) ?? null
-    const overcharged = data.overcharged.get(entity)
+    const driven = queries.player.read(entity, "overdriven") ?? null
+    const overcharged = queries.player.read(entity, "overcharged")
     const surge = overcharged !== undefined ? overcharged.effect.element : driven?.effect.element ?? null
     const use = (move: AttackMove, nextStep: number, power: boolean) => {
       const striking = move === spec.dash
@@ -236,17 +236,17 @@ export const UseBasicAttack = Game.System("Shooter/UseBasicAttack", {
         damage: damageDealt(atk, move.power) * share,
         knockback: move.knockback,
         charges: true,
-        energyAction: { key: `${entity.id}/${resources.time.get().step}/attack`, base: tuning.energy.attack * (move.recovery + (spec.magazine === null ? 0 : spec.magazine.reload / spec.magazine.rounds)) },
+        energyAction: { key: `${entity}/${resources.time.get().step}/attack`, base: tuning.energy.attack * (move.recovery + (spec.magazine === null ? 0 : spec.magazine.reload / spec.magazine.rounds)) },
         hitStop: move.hitStop,
         heavy: move.heavy,
-        source: { attacker: Game.Entity.handle(entity.id, Position), move: context },
+        source: { attacker: Game.Entity.handle(entity, Position), move: context },
         chain: spec.chain,
         // Her aspect's elemental moment: these blows carry her element.
         element: surge !== null ? { id: surge, atk } : spec.infuse !== null && moveMatches(spec.infuse, context) ? { id: element, atk } : null
       })
-      const muzzleAt = (radius: number) => muzzleOf(tuning, position, aim, radius, wallBoxes(queries.walls), queries.enemies.each()
-        .filter((enemy) => enemyData.hurtbox.get(enemy).faction === "enemy")
-        .map((enemy) => ({ at: enemyData.position.get(enemy), radius: enemyData.hurtbox.get(enemy).radius })))
+      const muzzleAt = (radius: number) => muzzleOf(tuning, position, aim, radius, wallBoxes(queries.walls), matches(queries.enemies)
+        .filter((enemy) => queries.enemies.read(enemy, "hurtbox").faction === "enemy")
+        .map((enemy) => ({ at: queries.enemies.read(enemy, "position"), radius: queries.enemies.read(enemy, "hurtbox").radius })))
       if (move.shape === "shot") {
         const muzzle = muzzleAt(move.radius)
         const base = Ops.atan2(aim.y, aim.x)
@@ -256,7 +256,7 @@ export const UseBasicAttack = Game.System("Shooter/UseBasicAttack", {
           commands.spawnIn(RunScope, makeProjectile(muzzle, { x: Ops.cos(angle) * move.speed, y: Ops.sin(angle) * move.speed }, {
             faction: "player",
             style: "bolt",
-            weapon: data.basicAttack.get(entity).attack.class,
+            weapon: queries.player.read(entity, "basicAttack").attack.class,
             radius: move.radius,
             blow: struck,
             range: move.range,
@@ -272,7 +272,7 @@ export const UseBasicAttack = Game.System("Shooter/UseBasicAttack", {
         for (let index = 0; index < move.count; index++) {
           const angle = base + (move.count === 1 ? 0 : (index / (move.count - 1) - 0.5) * spread)
           commands.spawnIn(RunScope, makeDisc(muzzle, {
-            thrower: Game.Entity.handle(entity.id, Position),
+            thrower: Game.Entity.handle(entity, Position),
             faction: "player",
             radius: move.radius,
             blow: struck,
@@ -333,19 +333,19 @@ export const UseBasicAttack = Game.System("Shooter/UseBasicAttack", {
       }
       // The lunge: an impulse that carries the player `lungeDistance` along the aim
       // (knockback travels its speed / decay before it dies out).
-      const enemies = queries.enemies.each().map((enemy) => ({ position: enemyData.position.get(enemy), radius: enemyData.hurtbox.get(enemy).radius }))
-      const lunge = lungeDistance(move, spec, data.body.get(entity).radius, position, aim, enemies) * tuning.knockback.decay
-      if (lunge !== 0) data.knockback.update(entity, (knockback) => ({ x: knockback.x + aim.x * lunge, y: knockback.y + aim.y * lunge }))
+      const enemies = matches(queries.enemies).map((enemy) => ({ position: queries.enemies.read(enemy, "position"), radius: queries.enemies.read(enemy, "hurtbox").radius }))
+      const lunge = lungeDistance(move, spec, queries.player.read(entity, "body").radius, position, aim, enemies) * tuning.knockback.decay
+      if (lunge !== 0) queries.player.update(entity, "knockback", (knockback) => ({ x: knockback.x + aim.x * lunge, y: knockback.y + aim.y * lunge }))
       moves += 1
       events.action.emit({ kind: "attack", at: position, direction: aim, move, ...context })
       // She faces the way she struck until the move recovers, slowed meanwhile (a heavy move stops her).
-      data.facing.set(entity, { direction: aim, hold: move.recovery })
+      queries.player.write(entity, "facing", { direction: aim, hold: move.recovery })
       const slowed = move.heavy ? 0 : spec.attackingSpeed
       // Overdriven, her magazine never runs dry and her shots come quicker.
       const fired = driven !== null ? 0 : power && spec.magazine !== null ? spec.magazine.rounds : spent + 1
       const empty = spec.magazine !== null && fired >= spec.magazine.rounds
       const recovery = move.recovery * (driven?.effect.fireRate ?? 1)
-      data.basicAttack.set(entity, {
+      queries.player.write(entity, "basicAttack", {
         ...current, cooldown: recovery, recovery, buffered: 0, comboTimer: 0, step: nextStep, held, powerQueued: false, slowed,
         spent: spec.magazine === null ? 0 : fired, reloading: empty && spec.magazine !== null ? spec.magazine.reload : 0,
         sinceDashStrike: move === spec.dash ? 0 : sinceDashStrike
@@ -370,7 +370,7 @@ export const UseBasicAttack = Game.System("Shooter/UseBasicAttack", {
       use(move, next, false)
       continue
     }
-    data.basicAttack.set(entity, { ...current, cooldown, buffered: reloading > 0 && controls.attackHeld ? spec.inputBuffer : buffered, comboTimer, step, held, powerQueued, spent, reloading, sinceDashStrike })
+    queries.player.write(entity, "basicAttack", { ...current, cooldown, buffered: reloading > 0 && controls.attackHeld ? spec.inputBuffer : buffered, comboTimer, step, held, powerQueued, spent, reloading, sinceDashStrike })
   }
   if (moves > 0) resources.stats.update((stats) => ({ ...stats, shots: stats.shots + moves }))
 })
@@ -395,11 +395,10 @@ export const FeedDash = Game.System("Shooter/FeedDash", {
     if (hit.faction !== "enemy" || hit.periodic || move === undefined || move.dash || hit.source === null) continue
     const found = queries.feeders.get(hit.source.attacker)
     if (!found.ok) continue
-    const { data } = queries.feeders
-    const attack = data.basicAttack.get(found.value)
+    const attack = queries.feeders.read(found.value, "basicAttack")
     const feed = attackOf(tuning, attack.attack).dashFeed
     if (feed <= 0 || attack.fed === move.serial) continue
-    data.basicAttack.set(found.value, { ...attack, fed: move.serial })
-    data.dash.update(found.value, (dash) => ({ ...dash, cooldown: Math.max(0, dash.cooldown - feed) }))
+    queries.feeders.write(found.value, "basicAttack", { ...attack, fed: move.serial })
+    queries.feeders.update(found.value, "dash", (dash) => ({ ...dash, cooldown: Math.max(0, dash.cooldown - feed) }))
   }
 })

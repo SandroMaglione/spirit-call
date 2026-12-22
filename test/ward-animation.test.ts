@@ -1,3 +1,5 @@
+import * as Command from "@typeonce/ritmo/Command"
+import { matches } from "../src/features/matches.ts"
 import { NodeRegistry } from "@typeonce/ritmo-render"
 import { BoxGeometry, Group, MeshLambertMaterial } from "three"
 import { expect, it } from "vitest"
@@ -25,7 +27,7 @@ it("raises and holds Warden's staff from its ward state, with attacks and stun t
   })
   if (!made.ok) throw new Error(JSON.stringify(made.error))
   const runtime = made.value
-  const Spawn = Game.System("Test/SpawnWardModels", { commands: Game.System.commands(Game.System.spawns(Enemy, ...EnemyOptionalParts)) }, ({ commands }) => {
+  const Spawn = Game.System("Test/SpawnWardModels", { commands: Command.allow(Command.spawns(Enemy, ...EnemyOptionalParts)) }, ({ commands }) => {
     commands.spawn(makeEnemy(defaultTuning, "warden", { x: 900, y: 900 }))
     commands.spawn(makeEnemy(defaultTuning, "chaser", { x: 960, y: 900 }))
   })
@@ -37,15 +39,14 @@ it("raises and holds Warden's staff from its ward state, with attacks and stun t
       } })
     }
   }, ({ queries }) => {
-    const ally = queries.allies.each().find((entity) => queries.allies.data.enemy.get(entity).kind === "chaser")!
-    const { data } = queries.warders
-    for (const entity of queries.warders.each()) {
-      data.ward.set(entity, { ally: linked ? { handle: Game.Entity.handle(ally.id, Position), id: ally.id } : null, formed, wait: 0 })
+    const ally = matches(queries.allies).find((entity) => queries.allies.read(entity, "enemy").kind === "chaser")!
+    for (const entity of matches(queries.warders)) {
+      queries.warders.write(entity, "ward", { ally: linked ? { handle: Game.Entity.handle(ally, Position), id: ally } : null, formed, wait: 0 })
       // A forced phase, from outside the moves the graph lists.
-      if (!data.phase.setRaw(entity, { _tag: phase }).ok) throw new Error(`cannot force phase ${phase}`)
-      data.attacker.set(entity, { ...data.attacker.get(entity), attack: 0, elapsed: .4 })
-      data.stunned.set(entity, { remaining: stunned ? .2 : 0 })
-      nodes.ensure(entity.id, () => ({
+      if (!queries.warders.setRaw(entity, "phase", { _tag: phase }).ok) throw new Error(`cannot force phase ${phase}`)
+      queries.warders.write(entity, "attacker", { ...queries.warders.read(entity, "attacker"), attack: 0, elapsed: .4 })
+      queries.warders.write(entity, "stunned", { remaining: stunned ? .2 : 0 })
+      nodes.ensure(entity, () => ({
         kind: "enemy", root: new Group(), pivot: new Group(), shadow: new Instance(batch),
         facing: { x: 0, y: 1 }, attackPhase: null, drops: null,
         body: {

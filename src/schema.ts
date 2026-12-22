@@ -2,6 +2,9 @@
  * The closed world: every component, resource, event, and service the game
  * uses. Gameplay data is in world coordinates (see `math/iso.ts`).
  */
+import * as Condition from "@typeonce/ritmo/Condition"
+import * as EntityScope from "@typeonce/ritmo/EntityScope"
+import * as Machine from "@typeonce/ritmo/Machine"
 import { Clock, Descriptor, Schema } from "@typeonce/ritmo"
 import type * as Entity from "@typeonce/ritmo/Entity"
 import type { Box2 } from "@typeonce/ritmo-math/Box2"
@@ -1547,7 +1550,7 @@ export const Game = Schema.bind(
  * on, or a run over: lost (`GameOver`) or won (`Cleared`). Gameplay systems
  * run only while `Playing`.
  */
-export const Flow = Game.StateMachine("Shooter/Flow", { Menu: {}, Playing: {}, GameOver: {}, Cleared: {} })
+export const Flow = Machine.make(Game, "Shooter/Flow", { Menu: {}, Playing: {}, GameOver: {}, Cleared: {} })
 export type FlowState = Descriptor.StateName<typeof Flow.states>
 
 /**
@@ -1555,12 +1558,12 @@ export type FlowState = Descriptor.StateName<typeof Flow.states>
  * The check sees a hit-stop started earlier in the same step, so the freeze
  * takes effect immediately after the hit that caused it.
  */
-export const frozen = Game.Condition.check("frozen", {
+export const frozen = Condition.check(Game, "frozen", {
   resources: { hitStop: Game.System.readResource(HitStop) }
 }, ({ resources }) => resources.hitStop.get().remaining > 1e-9)
 
 /** The run is paused: the in-game menu is open. */
-export const paused = Game.Condition.check("paused", {
+export const paused = Condition.check(Game, "paused", {
   resources: { paused: Game.System.readResource(Paused) }
 }, ({ resources }) => resources.paused.get().paused)
 
@@ -1569,10 +1572,10 @@ export const paused = Game.Condition.check("paused", {
  * meanwhile stay in the device and are seen when the game resumes. It keeps
  * running while paused, so presses made in the menu are consumed and dropped.
  */
-export const whileRunning = [Game.Condition.not(frozen)] as const
+export const whileRunning = [Condition.not(frozen)] as const
 
 /** Run condition for systems that advance gameplay: playing, not paused, and not in a hit-stop. */
-export const whilePlaying = [Game.Condition.inState(Flow, "Playing"), Game.Condition.not(paused), Game.Condition.not(frozen)] as const
+export const whilePlaying = [Condition.inState(Flow, "Playing"), Condition.not(paused), Condition.not(frozen)] as const
 
 /**
  * Run condition for systems that must see every event of a run (game over):
@@ -1582,11 +1585,11 @@ export const whilePlaying = [Game.Condition.inState(Flow, "Playing"), Game.Condi
  * `ApplyUiRequests`), after these systems saw its events, and nothing
  * publishes any while it lasts.
  */
-export const whileRunIsLive = [Game.Condition.inState(Flow, "Playing"), Game.Condition.not(paused)] as const
+export const whileRunIsLive = [Condition.inState(Flow, "Playing"), Condition.not(paused)] as const
 
 /**
  * Entities that belong to one run. Despawned whenever a run starts (entering
  * `Playing`, a restart included), before `onEnter` spawns the next one; the
  * result screens keep the finished run on screen behind them.
  */
-export const RunScope = Game.EntityScope("Shooter/Run", { despawnOnEnter: [Flow, "Playing"] })
+export const RunScope = EntityScope.make(Game, "Shooter/Run", { despawnOnEnter: [Flow, "Playing"] })

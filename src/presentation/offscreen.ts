@@ -4,6 +4,7 @@
  * close on a phone, so a sniper taking aim from outside the view still gives
  * a fair warning.
  */
+import { matches } from "../features/matches.ts"
 import { view } from "../config/view.ts"
 import { tutorialSpot } from "../features/tutorial.ts"
 import { Challenge, Enemy, Flow, Game, Position, RenderHost, Tuning, Tutorial } from "../schema.ts"
@@ -30,7 +31,7 @@ export const DrawOffscreenEnemies = Game.System("Shooter/DrawOffscreenEnemies", 
   const center = { x: width / 2, y: height / 2 }
   // Rays from the center end on this box, just inside the edge.
   const half = { x: width / 2 - arrows.inset, y: height / 2 - arrows.inset }
-  const targets = queries.enemies.each().map((enemy) => ({ position: queries.enemies.data.position.get(enemy), color: view.enemies[queries.enemies.data.enemy.get(enemy).kind].color }))
+  const targets = matches(queries.enemies).map((enemy) => ({ position: queries.enemies.read(enemy, "position"), color: view.enemies[queries.enemies.read(enemy, "enemy").kind].color }))
   const tuning = resources.tuning.get()
   const objective = tuning.challenges[resources.challenge.get()].objective
   if (objective.kind === "tutorial") {

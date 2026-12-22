@@ -1,3 +1,6 @@
+import * as Command from "@typeonce/ritmo/Command"
+import * as Inspector from "@typeonce/ritmo/Inspector"
+import { matches } from "../src/features/matches.ts"
 import { describe, expect, it } from "vitest"
 
 import { defaultTuning, engine } from "../src/config/tuning.ts"
@@ -19,13 +22,13 @@ const withChallenge = (spec: Partial<ChallengeSpec>): Tuning => ({
 })
 
 /** Removes every enemy as soon as it appears, as if the player cleared each wave instantly. */
-const Wipe = Game.System("Test/Wipe", { queries: { enemies: Game.Query({ selection: { enemy: Game.Query.read(Enemy) } }) }, commands: Game.System.commands(Game.System.despawns(Enemy)) }, ({ queries, commands }) => {
-  for (const entity of queries.enemies.each()) commands.despawn(entity)
+const Wipe = Game.System("Test/Wipe", { queries: { enemies: Game.Query({ selection: { enemy: Game.Query.read(Enemy) } }) }, commands: Command.allow(Command.despawns(Enemy)) }, ({ queries, commands }) => {
+  for (const entity of matches(queries.enemies)) commands.despawn(entity)
 })
 
 /** Keeps the player untouchable, so only the objective ends the run. */
 const Shield = Game.System("Test/Shield", { queries: { player: Game.Query({ selection: { invulnerable: Game.Query.write(Invulnerable) }, with: [Player] }) } }, ({ queries }) => {
-  for (const entity of queries.player.each()) queries.player.data.invulnerable.set(entity, { remaining: 10 })
+  for (const entity of matches(queries.player)) queries.player.write(entity, "invulnerable", { remaining: 10 })
 })
 
 const WavesNow = Game.Inspector("Test/WavesNow", { resources: { waves: Game.System.readResource(Waves) } }, ({ resources }) => resources.waves.get())
@@ -34,14 +37,14 @@ const ResultNow = Game.Inspector("Test/ResultNow", { resources: { result: Game.S
 /** The swarm challenge (replaced by the test's) with waves on. */
 const play = (tuning: Tuning, options: Pick<StartOptions, "keys"> = {}) => {
   const run = start({ ...options, tuning, waves: true, challenge: "swarm" })
-  const flow = () => run.runtime.inspect(ReadFlow)
+  const flow = () => Inspector.run(run.runtime, ReadFlow)
   const tick = (count: number, wipe: boolean) => {
     for (let index = 0; index < count; index++) {
       expectOk(run.runtime.tick(Game.Schedule(Shield, ...(wipe ? [Wipe] : []), Game.Schedule.applyDeferred())))
       run.step()
     }
   }
-  return { ...run, flow, tick, waves: () => run.runtime.inspect(WavesNow), result: () => run.runtime.inspect(ResultNow) }
+  return { ...run, flow, tick, waves: () => Inspector.run(run.runtime, WavesNow), result: () => Inspector.run(run.runtime, ResultNow) }
 }
 
 describe("challenges", () => {

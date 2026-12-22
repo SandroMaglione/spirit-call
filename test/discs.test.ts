@@ -1,3 +1,5 @@
+import * as Inspector from "@typeonce/ritmo/Inspector"
+import { matches } from "../src/features/matches.ts"
 import type { Pointer } from "@typeonce/ritmo-browser"
 import { describe, expect, it } from "vitest"
 import type { Vec2 } from "@typeonce/ritmo-math/Vec2"
@@ -24,8 +26,8 @@ const World = Game.Inspector("Test/Discs", {
     discs: Game.Query({ selection: { disc: Game.Query.read(Disc) } })
   }
 }, ({ queries }) => ({
-  enemies: queries.enemies.each().map((entity) => queries.enemies.data.health.get(entity).current),
-  discs: queries.discs.each().map((entity) => queries.discs.data.disc.get(entity))
+  enemies: matches(queries.enemies).map((entity) => queries.enemies.read(entity, "health").current),
+  discs: matches(queries.discs).map((entity) => queries.discs.read(entity, "disc"))
 }))
 
 /** The Tidecaller with only the listed dummies (offsets from her), aiming at `aim`, the attack pressed on `presses` (held for `hold` seconds). */
@@ -38,7 +40,7 @@ const range = (dummies: ReadonlyArray<Vec2>, aim: Vec2, presses: ReadonlyArray<n
   ]
   const run = start({ ...options, build: tidecaller, pointer })
   expectOk(run.runtime.tick(placeDummies(dummies, options.tuning)))
-  return { ...run, world: () => run.runtime.inspect(World) }
+  return { ...run, world: () => Inspector.run(run.runtime, World) }
 }
 
 describe("disc", () => {

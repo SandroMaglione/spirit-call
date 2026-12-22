@@ -8,6 +8,8 @@
  * unharmed. The newer pool wins: a pool of another element laid over one
  * puts it out where they meet (an arena's pool for a while).
  */
+import * as Command from "@typeonce/ritmo/Command"
+import { matches } from "./matches.ts"
 import type { Vec2 } from "@typeonce/ritmo-math/Vec2"
 import * as Ops from "@typeonce/ritmo/Ops"
 import type { GroundSpec } from "../content/elements.ts"
@@ -54,18 +56,17 @@ export const UpdateGround = Game.System("Shooter/UpdateGround", {
   },
   resources: { tuning: Game.System.readResource(Tuning), time: Game.System.readResource(Time) },
   events: { reaction: Game.System.writeEvent(Reaction) },
-  commands: Game.System.commands(Game.System.despawns(Ground))
+  commands: Command.allow(Command.despawns(Ground))
 }, ({ queries, resources, events, commands }) => {
   const tuning = resources.tuning.get()
   const dt = resources.time.get().dt
-  const pools = queries.pools.each()
-  const grounds = queries.pools.data
+  const pools = matches(queries.pools)
   const live: Array<(typeof pools)[number]> = []
   for (const pool of pools) {
-    const ground = grounds.ground.get(pool)
+    const ground = queries.pools.read(pool, "ground")
     // An arena pool stays where it is, for good; one put out comes back in a while.
     if (ground.timer === null) {
-      if (ground.out > 0) grounds.ground.set(pool, { ...ground, out: Math.max(0, ground.out - dt) })
+      if (ground.out > 0) queries.pools.write(pool, "ground", { ...ground, out: Math.max(0, ground.out - dt) })
       live.push(pool)
       continue
     }
@@ -74,42 +75,41 @@ export const UpdateGround = Game.System("Shooter/UpdateGround", {
       commands.despawn(pool)
       continue
     }
-    grounds.ground.set(pool, { ...ground, timer: { ...ground.timer, remaining } })
+    queries.pools.write(pool, "ground", { ...ground, timer: { ...ground.timer, remaining } })
     live.push(pool)
   }
 
   // The newer pool wins where two of different elements meet: the older goes out.
   const out = new Set<number>()
   for (const pool of live) {
-    const ground = grounds.ground.get(pool)
+    const ground = queries.pools.read(pool, "ground")
     if (!active(ground)) continue
     const newer = live.some((other) => {
-      const there = grounds.ground.get(other)
-      if (other === pool || there.element === ground.element || !active(there) || out.has(other.id)) return false
+      const there = queries.pools.read(other, "ground")
+      if (other === pool || there.element === ground.element || !active(there) || out.has(other)) return false
       if (there.timer === null || age(there) >= age(ground)) return false
       return Ops.hypot(there.center.x - ground.center.x, there.center.y - ground.center.y) < there.radius + ground.radius
     })
     if (!newer) continue
-    out.add(pool.id)
-    if (ground.timer === null) grounds.ground.set(pool, { ...ground, out: tuning.hazards.relightSeconds })
+    out.add(pool)
+    if (ground.timer === null) queries.pools.write(pool, "ground", { ...ground, out: tuning.hazards.relightSeconds })
     else commands.despawn(pool)
     events.reaction.emit({ at: ground.center, kind: "out", state: elements[ground.element].state, faction: null })
   }
-  const standing = live.filter((pool) => active(grounds.ground.get(pool)) && !out.has(pool.id))
+  const standing = live.filter((pool) => active(queries.pools.read(pool, "ground")) && !out.has(pool))
 
-  const { data } = queries.bodies
-  for (const body of queries.bodies.each()) {
-    if (data.invulnerable.get(body).remaining > 0) continue
-    const at = data.position.get(body)
-    const radius = data.hurtbox.get(body).radius
+  for (const body of matches(queries.bodies)) {
+    if (queries.bodies.read(body, "invulnerable").remaining > 0) continue
+    const at = queries.bodies.read(body, "position")
+    const radius = queries.bodies.read(body, "hurtbox").radius
     for (const pool of standing) {
-      const ground = grounds.ground.get(pool)
+      const ground = queries.pools.read(pool, "ground")
       if (!inPool(ground, at, radius)) continue
-      const before = data.state.get(body).current
+      const before = queries.bodies.read(body, "state").current
       // A pool never bursts a state: it holds its own on bodies in none, or in it already.
       if (before !== null && before.id !== elements[ground.element].state) continue
-      const afflicted = afflict(tuning, before, { id: ground.element, atk: ground.atk }, ground.charges, data.affinities.get(body)[ground.element])
-      data.state.set(body, { current: afflicted.state })
+      const afflicted = afflict(tuning, before, { id: ground.element, atk: ground.atk }, ground.charges, queries.bodies.read(body, "affinities")[ground.element])
+      queries.bodies.write(body, "state", { current: afflicted.state })
       if (afflicted.state !== null && before === null) events.reaction.emit({ at, kind: "apply", state: afflicted.state.id, faction: "player" })
     }
   }

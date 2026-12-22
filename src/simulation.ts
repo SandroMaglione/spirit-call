@@ -12,7 +12,7 @@
  * for (let step = 0; step < 60; step++) sim.runtime.tick(sim.fixedUpdate)
  * ```
  */
-import { HostClock } from "@typeonce/ritmo"
+import { Debug, HostClock } from "@typeonce/ritmo"
 import { Touch } from "@typeonce/ritmo-browser"
 import type { ChallengeId } from "./content/challenges.ts"
 
@@ -73,7 +73,7 @@ export const createSimulation = (options: SimulationOptions) => {
       Controls: initialControls({ x: tuning.arena.width / 2, y: tuning.arena.height / 2 }, options.device)
     },
     machines: initialMachines(options.flow),
-    debug: { hostClock }
+    debug: Debug.enable({ hostClock })
   })
   if (!made.ok) throw new Error(`Simulation resources are invalid: ${JSON.stringify(made.error)}`)
   const runtime = made.value

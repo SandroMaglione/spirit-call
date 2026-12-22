@@ -8,8 +8,9 @@
  * Kindle's) heals every member still standing, more for each enemy around
  * it in its state as it goes off.
  */
+import { matches } from "./matches.ts"
 import { Clock } from "@typeonce/ritmo"
-import type { QueryData, QueryEntity } from "@typeonce/ritmo/Query"
+import type { QueryHandle } from "@typeonce/ritmo/System"
 import { normalizeOr, subtract } from "@typeonce/ritmo-math/Vec2"
 import * as Ops from "@typeonce/ritmo/Ops"
 
@@ -39,14 +40,12 @@ export const MendFromMarks = Game.System("Shooter/MendFromMarks", {
   const time = resources.time.get()
   const dt = time.dt
   const elapsed = Clock.elapsed(time)
-  const marks = queries.marked.data.marked
-  const marked = new Map(queries.marked.each().map((entity) => [Game.Entity.handle(entity.id, Health), entity]))
+  const marked = new Map(matches(queries.marked).map((entity) => [Game.Entity.handle(entity, Health), entity]))
   for (const entity of marked.values()) {
-    const remaining = marks.get(entity).remaining
-    if (remaining > 0) marks.set(entity, { ...marks.get(entity), remaining: Math.max(0, remaining - dt) })
+    const remaining = queries.marked.read(entity, "marked").remaining
+    if (remaining > 0) queries.marked.write(entity, "marked", { ...queries.marked.read(entity, "marked"), remaining: Math.max(0, remaining - dt) })
   }
-  const fieldData = queries.field.data
-  const [field] = queries.field.each()
+  const [field] = matches(queries.field)
   for (const hit of events.hit.all()) {
     if (hit.faction !== "enemy" || hit.periodic) continue
     const target = marked.get(hit.entity)
@@ -54,17 +53,17 @@ export const MendFromMarks = Game.System("Shooter/MendFromMarks", {
     const label = hit.source?.label
     const mark = label?.kind === "skill" ? markOf(tuning.skills[label.skill].effect) : null
     if (mark !== null) {
-      marks.set(target, { remaining: mark.seconds, heal: mark.heal, every: mark.every })
+      queries.marked.write(target, "marked", { remaining: mark.seconds, heal: mark.heal, every: mark.every })
       continue
     }
-    const { remaining, heal, every } = marks.get(target)
+    const { remaining, heal, every } = queries.marked.read(target, "marked")
     if (remaining <= 0 || hit.amount <= 0 || field === undefined || elapsed < resources.mending.get().ready) continue
-    const health = fieldData.health.get(field)
+    const health = queries.field.read(field, "health")
     if (health.current <= 0 || health.current >= health.max) continue
     const amount = Math.min(health.max - health.current, (health.max * heal) / 100)
-    fieldData.health.set(field, { current: health.current + amount, max: health.max })
+    queries.field.write(field, "health", { current: health.current + amount, max: health.max })
     resources.mending.set({ ready: elapsed + every })
-    events.heal.emit({ at: fieldData.position.get(field), amount })
+    events.heal.emit({ at: queries.field.read(field, "position"), amount })
   }
 })
 
@@ -76,18 +75,17 @@ export const HealedMembers = Game.Query({ selection: { health: Game.Query.write(
 
 /** Heals every member still standing `percent` of her health (the one on the field shows it, at `at`). */
 export const healTeam = (
-  members: { each(): ReadonlyArray<QueryEntity<typeof Game.schema, typeof HealedMembers>>; readonly data: QueryData<typeof HealedMembers> },
+  members: QueryHandle<typeof HealedMembers>,
   percent: number,
   heal: (amount: number) => void
 ): void => {
   if (percent <= 0) return
-  const { data } = members
-  for (const member of members.each()) {
-    const health = data.health.get(member)
+  for (const member of matches(members)) {
+    const health = members.read(member, "health")
     if (health.current <= 0 || health.current >= health.max) continue
     const amount = Math.min(health.max - health.current, (health.max * percent) / 100)
-    data.health.set(member, { current: health.current + amount, max: health.max })
-    if (data.player.has(member)) heal(amount)
+    members.write(member, "health", { current: health.current + amount, max: health.max })
+    if (members.read(member, "player") !== undefined) heal(amount)
   }
 }
 
@@ -115,18 +113,17 @@ export const HealFromStates = Game.System("Shooter/HealFromStates", {
     const effect = cast.effect
     if (effect.kind !== "nova" || effect.heals === null || cast.faction !== "player") continue
     const heals = effect.heals
-    const { data } = queries.enemies
-    const held = queries.enemies.each().filter((entity) => {
-      const at = data.position.get(entity)
-      return data.state.get(entity).current?.id === heals.state && Ops.hypot(at.x - cast.from.x, at.y - cast.from.y) - data.hurtbox.get(entity).radius <= effect.radius
+    const held = matches(queries.enemies).filter((entity) => {
+      const at = queries.enemies.read(entity, "position")
+      return queries.enemies.read(entity, "state").current?.id === heals.state && Ops.hypot(at.x - cast.from.x, at.y - cast.from.y) - queries.enemies.read(entity, "hurtbox").radius <= effect.radius
     })
     if (heals.consumes) for (const entity of held) {
-      const state = data.state.get(entity).current!
-      data.state.set(entity, { current: null })
+      const state = queries.enemies.read(entity, "state").current!
+      queries.enemies.write(entity, "state", { current: null })
       const rest = state.id === "burning" ? burnDps(tuning, state.atk) * Math.max(0, state.remaining) : 0
       if (rest <= 0) continue
-      const at = data.position.get(entity)
-      events.damage.emit({ target: Game.Entity.handle(entity.id, Health), faction: cast.faction, direction: normalizeOr(subtract(at, cast.from), cast.direction), blow: blow({ damage: rest, knockback: 0, heavy: true }) })
+      const at = queries.enemies.read(entity, "position")
+      events.damage.emit({ target: Game.Entity.handle(entity, Health), faction: cast.faction, direction: normalizeOr(subtract(at, cast.from), cast.direction), blow: blow({ damage: rest, knockback: 0, heavy: true }) })
     }
     healTeam(queries.members, stateHealPercent(heals, held.length), (amount) => events.heal.emit({ at: cast.from, amount }))
   }

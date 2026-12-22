@@ -1,3 +1,5 @@
+import * as Inspector from "@typeonce/ritmo/Inspector"
+import { matches } from "../src/features/matches.ts"
 import { describe, expect, it } from "vitest"
 
 import { defaultTuning, tuningWith } from "../src/config/tuning.ts"
@@ -13,22 +15,21 @@ const fighting = (classId: "gauntlets" | "blade", dashFeed = feed): Tuning =>
 const State = Game.Inspector("Test/Gauntlets", {
   queries: { player: Game.Query({ selection: { attack: Game.Query.read(BasicAttack), dash: Game.Query.read(Dash) }, with: [Player] }) }
 }, ({ queries }) => {
-  const [player] = queries.player.each()
-  const { data } = queries.player
-  return { step: data.attack.get(player!).step, cooldown: data.dash.get(player!).cooldown, sinceDashStrike: data.attack.get(player!).sinceDashStrike }
+  const [player] = matches(queries.player)
+  return { step: queries.player.read(player!, "attack").step, cooldown: queries.player.read(player!, "dash").cooldown, sinceDashStrike: queries.player.read(player!, "attack").sinceDashStrike }
 })
 
 /** Every dash spent, the next one `seconds` away; or a dash just started (so the next press is the dash strike). */
 const setDash = (patch: { readonly charges?: number; readonly cooldown?: number; readonly since?: number }) =>
   Game.System("Test/SetDash", { queries: { player: Game.Query({ selection: { dash: Game.Query.write(Dash) }, with: [Player] }) } }, ({ queries }) => {
-    for (const entity of queries.player.each()) queries.player.data.dash.update(entity, (dash) => ({ ...dash, ...patch }))
+    for (const entity of matches(queries.player)) queries.player.update(entity, "dash", (dash) => ({ ...dash, ...patch }))
   })
 
 const arena = (classId: "gauntlets" | "blade", dummies: ReadonlyArray<{ x: number; y: number }>, presses: ReadonlyArray<number>, dashFeed = feed) => {
   const tuning = fighting(classId, dashFeed)
   const run = start({ tuning, kits: "shipped", pointer: [{ frame: 0, move: cursorAt({ x: 70, y: 0 }) }, ...presses.flatMap((frame) => [{ frame, press: ["primary" as const] }, { frame: frame + 1, release: ["primary" as const] }])] })
   expectOk(run.runtime.tick(placeDummies(dummies, tuning)))
-  return { ...run, state: () => run.runtime.inspect(State) }
+  return { ...run, state: () => Inspector.run(run.runtime, State) }
 }
 
 describe("the Gauntlets", () => {

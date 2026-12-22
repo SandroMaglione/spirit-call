@@ -1,3 +1,6 @@
+import * as Command from "@typeonce/ritmo/Command"
+import * as Inspector from "@typeonce/ritmo/Inspector"
+import { matches } from "../src/features/matches.ts"
 import type { Vec2 } from "@typeonce/ritmo-math/Vec2"
 import type { ArenaId } from "../src/content/arena.ts"
 import { Keyboard, Pointer, Touch } from "@typeonce/ritmo-browser"
@@ -38,15 +41,14 @@ export const PlayerState = Game.Inspector("Test/PlayerState", {
     })
   }
 }, ({ queries }) => {
-  const [player] = queries.player.each()
+  const [player] = matches(queries.player)
   if (player === undefined) throw new Error("no player")
-  const { data } = queries.player
   return {
-    position: data.position.get(player),
-    velocity: data.velocity.get(player),
-    aim: data.aim.get(player),
-    dash: data.dash.get(player),
-    invulnerable: data.invulnerable.get(player).remaining
+    position: queries.player.read(player, "position"),
+    velocity: queries.player.read(player, "velocity"),
+    aim: queries.player.read(player, "aim"),
+    dash: queries.player.read(player, "dash"),
+    invulnerable: queries.player.read(player, "invulnerable").remaining
   }
 })
 
@@ -258,15 +260,15 @@ export const start = (options: StartOptions = {}) => {
       if (!result.ok) throw new Error("step failed")
     }
   }
-  return { ...sim, step, player: () => sim.runtime.inspect(PlayerState) }
+  return { ...sim, step, player: () => Inspector.run(sim.runtime, PlayerState) }
 }
 
 /** Despawns every enemy (training dummies included). */
 export const ClearEnemies = Game.System("Test/ClearEnemies", {
   queries: { enemies: Game.Query({ selection: { enemy: Game.Query.read(Enemy) } }) },
-  commands: Game.System.commands(Game.System.despawns(Enemy))
+  commands: Command.allow(Command.despawns(Enemy))
 }, ({ queries, commands }) => {
-  for (const entity of queries.enemies.each()) commands.despawn(entity)
+  for (const entity of matches(queries.enemies)) commands.despawn(entity)
 })
 
 /** The center of the default arena, where the player spawns. */
@@ -284,7 +286,7 @@ export const cursorAt = (offset: Vec2): Vec2 => {
 
 /** A schedule that replaces every enemy with training dummies (of `tuning`) at offsets from the player's spawn. */
 export const placeDummies = (offsets: ReadonlyArray<Vec2>, tuning: Tuning = defaultTuning) => {
-  const Spawn = Game.System("Test/SpawnDummies", { commands: Game.System.commands(Game.System.spawns(Enemy, ...EnemyOptionalParts)) }, ({ commands }) => {
+  const Spawn = Game.System("Test/SpawnDummies", { commands: Command.allow(Command.spawns(Enemy, ...EnemyOptionalParts)) }, ({ commands }) => {
     for (const offset of offsets) commands.spawnIn(RunScope, makeEnemy(plainEnemies(tuning), "dummy", { x: center.x + offset.x, y: center.y + offset.y }))
   })
   return Game.Schedule(ClearEnemies, Game.Schedule.applyDeferred(), Spawn, Game.Schedule.applyDeferred())

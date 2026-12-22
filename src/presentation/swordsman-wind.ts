@@ -1,5 +1,6 @@
 /** Wind belongs to the 3D spirit: far ribbons pass behind its body.
  * Gust, the Cyclone and her basic blows share this light, rather than flat swords. */
+import { matches } from "../features/matches.ts"
 import { Action, Airborne, Cast, Game, Member, Player, RenderClock, RenderHost, Vortex } from "../schema.ts"
 import { RenderNodes } from "./render-nodes.ts"
 import { view } from "../config/view.ts"
@@ -15,12 +16,12 @@ export const ShowSwordsmanWind = Game.System("Shooter/ShowSwordsmanWind", {
   const host = services.host
   const light = host.combatLight
   const now = performance.now() / 1000
-  const [player] = queries.player.each()
+  const [player] = matches(queries.player)
   for (const cast of events.cast.all()) {
     if (cast.skill === "bladeWave" && cast.landing === true && cast.effect.kind === "blast") light.gust(cast.from, cast.effect.radius)
   }
-  for (const entity of queries.vortices.each()) {
-    const vortex = queries.vortices.data.vortex.get(entity)
+  for (const entity of matches(queries.vortices)) {
+    const vortex = queries.vortices.read(entity, "vortex")
     if (vortex.blow.source?.label?.kind !== "skill" || vortex.blow.source.label.skill !== "cyclone") continue
     const fade = Math.min(1, vortex.remaining / 0.4)
     // Broken currents rise through a tapering funnel, with air between the wisps.
@@ -36,12 +37,12 @@ export const ShowSwordsmanWind = Game.System("Shooter/ShowSwordsmanWind", {
       }
     }
   }
-  if (player === undefined || queries.player.data.member.get(player).character !== "swordsman") return
-  const node = services.nodes.get(player.id)
+  if (player === undefined || queries.player.read(player, "member").character !== "swordsman") return
+  const node = services.nodes.get(player)
   if (node?.kind !== "player") return
   const at = node.root.position
   const height = node.pivot.position.y + node.body.height * 0.5
-  const air = queries.player.data.airborne.get(player) ?? null
+  const air = queries.player.read(player, "airborne") ?? null
   if (air !== null) {
     for (let arm = 0; arm < 3; arm++) {
       const points = Array.from({ length: 25 }, (_, index) => {

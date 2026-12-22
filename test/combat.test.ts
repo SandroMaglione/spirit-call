@@ -1,3 +1,5 @@
+import * as Inspector from "@typeonce/ritmo/Inspector"
+import { matches } from "../src/features/matches.ts"
 import { describe, expect, it } from "vitest"
 
 import { trainingDummies } from "../src/content/arena.ts"
@@ -16,10 +18,10 @@ const World = Game.Inspector("Test/Combat", {
   },
   resources: { stats: Game.System.readResource(Stats) }
 }, ({ queries, resources }) => ({
-  enemies: queries.enemies.each().map((entity) => ({ position: queries.enemies.data.position.get(entity), health: queries.enemies.data.health.get(entity).current })),
-  projectiles: queries.projectiles.each().map((entity) => queries.projectiles.data.position.get(entity)),
-  launches: queries.projectiles.each().map((entity) => ({ origin: queries.projectiles.data.projectile.get(entity).origin, weapon: queries.projectiles.data.projectile.get(entity).weapon })),
-  pending: queries.pending.each().length,
+  enemies: matches(queries.enemies).map((entity) => ({ position: queries.enemies.read(entity, "position"), health: queries.enemies.read(entity, "health").current })),
+  projectiles: matches(queries.projectiles).map((entity) => queries.projectiles.read(entity, "position")),
+  launches: matches(queries.projectiles).map((entity) => ({ origin: queries.projectiles.read(entity, "projectile").origin, weapon: queries.projectiles.read(entity, "projectile").weapon })),
+  pending: queries.pending.count(),
   stats: resources.stats.get()
 }))
 
@@ -51,22 +53,22 @@ describe("projectiles", () => {
     const tuning = withGun(defaultTuning, { speed: 1 })
     const open = shootNorth(tuning, 1)
     open.step(1)
-    expect(open.runtime.inspect(World).projectiles[0]?.y).toBeCloseTo(center.y - tuning.player.muzzleOffset, 1)
+    expect(Inspector.run(open.runtime, World).projectiles[0]?.y).toBeCloseTo(center.y - tuning.player.muzzleOffset, 1)
     open.step(10)
-    expect(open.runtime.inspect(World).launches).toEqual([{ origin: { x: center.x, y: center.y - tuning.player.muzzleOffset }, weapon: "gun" }])
+    expect(Inspector.run(open.runtime, World).launches).toEqual([{ origin: { x: center.x, y: center.y - tuning.player.muzzleOffset }, weapon: "gun" }])
 
     // A narrow wall fits between the body and its new muzzle. A shot must never start beyond it.
     const blocked = shootNorth({ ...tuning, arenas: { ...tuning.arenas, courtyard: { ...tuning.arenas.courtyard, pillars: [{ x: 0.5, y: (center.y - 23) / tuning.arena.height, size: 4 }] } } }, 1)
     blocked.step(2)
-    expect(blocked.runtime.inspect(World).projectiles).toEqual([])
-    expect(blocked.runtime.inspect(World).enemies.every((enemy) => enemy.health === tuning.enemies.dummy.hp)).toBe(true)
+    expect(Inspector.run(blocked.runtime, World).projectiles).toEqual([])
+    expect(Inspector.run(blocked.runtime, World).enemies.every((enemy) => enemy.health === tuning.enemies.dummy.hp)).toBe(true)
   })
 
   it("hit targets at any speed: a shot covering 10x the arena per step still lands", () => {
     const tuning = withGun(defaultTuning, instant)
     const run = shootNorth(tuning, 1)
     run.step(3)
-    const world = run.runtime.inspect(World)
+    const world = Inspector.run(run.runtime, World)
     const target = world.enemies.find((enemy) => Math.abs(enemy.position.x - dummy.x) < 1)
     expect(target?.health).toBe(tuning.enemies.dummy.hp - hitBy("gunner", gunShot.power))
     expect(world.projectiles).toEqual([])
@@ -78,7 +80,7 @@ describe("projectiles", () => {
     // A small target fits entirely between the body and the new launch point.
     expectOk(run.runtime.tick(placeDummies([{ x: 0, y: -12 }], tuning)))
     run.step(3)
-    expect(run.runtime.inspect(World).enemies[0]?.health).toBe(tuning.enemies.dummy.hp - hitBy("gunner", gunShot.power))
+    expect(Inspector.run(run.runtime, World).enemies[0]?.health).toBe(tuning.enemies.dummy.hp - hitBy("gunner", gunShot.power))
   })
 
   it("stop at walls: a pillar between the player and a target absorbs the shot", () => {
@@ -86,10 +88,10 @@ describe("projectiles", () => {
     const tuning = withGun(defaultTuning, instant)
     const run = start({ tuning, build: gunner, pointer: [{ frame: 0, move: aimAt({ x: 200, y: 200 }), press: ["primary"], release: ["primary"] }] })
     run.step(2)
-    const [shot] = run.runtime.inspect(World).projectiles
+    const [shot] = Inspector.run(run.runtime, World).projectiles
     // Despawned after hitting; nothing got through.
     expect(shot).toBeUndefined()
-    expect(run.runtime.inspect(World).enemies.every((enemy) => enemy.health === tuning.enemies.dummy.hp)).toBe(true)
+    expect(Inspector.run(run.runtime, World).enemies.every((enemy) => enemy.health === tuning.enemies.dummy.hp)).toBe(true)
   })
 
   it("pierce through several targets in order, hitting each once", () => {
@@ -98,7 +100,7 @@ describe("projectiles", () => {
     const target = { x: trainingDummies[2]!.x * tuning.arena.width - center.x, y: trainingDummies[2]!.y * tuning.arena.height - center.y }
     const run = start({ tuning, build: gunner, pointer: [{ frame: 0, move: aimAt(target), press: ["primary"], release: ["primary"] }] })
     run.step(3)
-    const damaged = run.runtime.inspect(World).enemies.filter((enemy) => enemy.health < tuning.enemies.dummy.hp)
+    const damaged = Inspector.run(run.runtime, World).enemies.filter((enemy) => enemy.health < tuning.enemies.dummy.hp)
     expect(damaged.map((enemy) => enemy.health)).toEqual([tuning.enemies.dummy.hp - hitBy("gunner", gunShot.power)])
   })
 })
@@ -108,12 +110,12 @@ describe("damage", () => {
     const tuning = withGun(defaultTuning, { power: 1000 })
     const run = shootNorth(tuning, 1)
     run.step(30)
-    let world = run.runtime.inspect(World)
+    let world = Inspector.run(run.runtime, World)
     expect(world.stats.kills).toBe(1)
     expect(world.enemies).toHaveLength(trainingDummies.length - 1)
     expect(world.pending).toBe(1)
     run.step(Math.ceil(tuning.enemies.dummy.respawnDelay / engine.step.dt) + 1)
-    world = run.runtime.inspect(World)
+    world = Inspector.run(run.runtime, World)
     expect(world.pending).toBe(0)
     expect(world.enemies).toHaveLength(trainingDummies.length)
     expect(world.enemies.some((enemy) => Math.abs(enemy.position.x - dummy.x) < 1e-6 && Math.abs(enemy.position.y - dummy.y) < 1e-6)).toBe(true)
@@ -123,7 +125,7 @@ describe("damage", () => {
     const tuning = withGun(defaultTuning, { ...instant, knockback: 220 })
     const run = shootNorth(tuning, 1)
     run.step(120)
-    const target = run.runtime.inspect(World).enemies.find((enemy) => Math.abs(enemy.position.x - dummy.x) < 1)!
+    const target = Inspector.run(run.runtime, World).enemies.find((enemy) => Math.abs(enemy.position.x - dummy.x) < 1)!
     // Shot travels north, so the dummy is pushed north.
     expect(dummy.y - target.position.y).toBeCloseTo(220 / tuning.knockback.decay, 0)
   })

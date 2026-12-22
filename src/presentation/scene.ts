@@ -2,6 +2,7 @@
  * The scene: render nodes for renderables, the camera, interpolated actor
  * positions, and pillars fading in front of the player.
  */
+import { matches } from "../features/matches.ts"
 import { RenderSync } from "@typeonce/ritmo-render"
 import { lerp } from "@typeonce/ritmo-math/Vec2"
 import { projection, view, viewZoom } from "../config/view.ts"
@@ -108,13 +109,12 @@ export const OrientBolts = Game.System("Shooter/OrientBolts", {
   const now = performance.now() / 1000
   const light = services.host.combatLight
   light.begin(services.clock.frameSeconds)
-  const bolts = queries.bolts.data
-  for (const entity of queries.bolts.each()) {
-    const node = services.nodes.get(entity.id)
+  for (const entity of matches(queries.bolts)) {
+    const node = services.nodes.get(entity)
     if (node?.kind !== "projectile" || node.style !== "bolt") continue
-    const velocity = bolts.velocity.get(entity)
+    const velocity = queries.bolts.read(entity, "velocity")
     const speed = Math.hypot(velocity.x, velocity.y)
-    const projectile = bolts.projectile.get(entity)
+    const projectile = queries.bolts.read(entity, "projectile")
     if (node.look === null) {
       const kind = projectile.weapon
       node.look = projectile.faction === "enemy" ? "enemy" : kind === "gun" ? "round" : projectile.radius >= 11 ? "orb" : "spark"
@@ -133,7 +133,7 @@ export const OrientBolts = Game.System("Shooter/OrientBolts", {
       // Gun rounds are narrow darts; Staff sparks are bright diamonds, its charged orb much rounder.
       node.orb.object.scale.set(node.look === "round" ? r * 1.6 : node.look === "spark" ? r * 1.7 : r, node.look === "round" ? r * 0.38 : r * 0.8, node.look === "round" ? r * 0.38 : r * 0.8)
       node.core.object.scale.set(node.look === "round" ? r * 1.3 : r * 0.5, r * 0.25, r * 0.25)
-      const origin = projectile.origin ?? bolts.previous.get(entity)
+      const origin = projectile.origin ?? queries.bolts.read(entity, "previous")
       light.launch(origin, node.bolt.position.y, speed > 0 ? { x: velocity.x / speed, y: velocity.y / speed } : { x: 1, y: 0 }, color, node.look)
       node.last = origin
     }
@@ -143,8 +143,8 @@ export const OrientBolts = Game.System("Shooter/OrientBolts", {
     // The floor's y is the scene's z: a turn about the vertical axis.
     if (speed > 0) node.orb.object.rotation.y = node.bolt.rotation.y = Math.atan2(-velocity.y, velocity.x)
     placeTracer(node, speed * (node.look === "round" ? 0.065 : node.look === "orb" ? 0.09 : 0.04))
-    const thunder = bolts.projectile.get(entity).blow.element?.id === "thunder"
-    const flicker = thunder ? 0.8 + Math.random() * 0.5 : 1 + 0.1 * Math.sin(now * 38 + entity.id)
+    const thunder = queries.bolts.read(entity, "projectile").blow.element?.id === "thunder"
+    const flicker = thunder ? 0.8 + Math.random() * 0.5 : 1 + 0.1 * Math.sin(now * 38 + entity)
     const halo = node.radius * (node.look === "round" ? 0.9 : view.bolt.halo) * flicker
     node.halo.object.scale.set(node.look === "round" ? halo * 2 : node.look === "spark" ? halo * 1.2 : halo, node.look === "spark" ? halo * 0.35 : halo, node.look === "spark" ? halo * 0.35 : halo)
     if (node.look !== "round") {
@@ -152,11 +152,10 @@ export const OrientBolts = Game.System("Shooter/OrientBolts", {
       node.orb.object.rotation.x = now * 7
     }
   }
-  const discs = queries.discs.data
-  for (const entity of queries.discs.each()) {
-    const node = services.nodes.get(entity.id)
+  for (const entity of matches(queries.discs)) {
+    const node = services.nodes.get(entity)
     if (node?.kind !== "projectile") continue
-    const disc = discs.disc.get(entity)
+    const disc = queries.discs.read(entity, "disc")
     const at = { x: node.root.position.x, y: node.root.position.z }
     const thrower = services.nodes.get(disc.thrower)
     const dx = thrower === undefined ? -disc.direction.x : thrower.root.position.x - at.x
@@ -170,7 +169,7 @@ export const OrientBolts = Game.System("Shooter/OrientBolts", {
     node.halo.color.copy(node.orb.color)
     node.halo.object.scale.set(node.radius * 1.5, node.radius * 0.22, node.radius * 1.5)
     if (!node.launched) {
-      const origin = disc.origin ?? discs.previous.get(entity)
+      const origin = disc.origin ?? queries.discs.read(entity, "previous")
       light.launch(origin, height, direction, node.orb.color.getHex(), "disc")
       node.last = origin
       node.launched = true
@@ -181,9 +180,8 @@ export const OrientBolts = Game.System("Shooter/OrientBolts", {
     node.streak.color.setHex(0xf3fffa)
     placeTracer(node, disc.phase === "hover" ? 0 : disc.speed * 0.035)
   }
-  const lobs = queries.lobbed.data
-  for (const entity of queries.lobbed.each()) {
-    const lob = lobs.lobbed.get(entity)
+  for (const entity of matches(queries.lobbed)) {
+    const lob = queries.lobbed.read(entity, "lobbed")
     if (lob.splinter === true || lob.faction !== "player") continue
     const elapsed = lob.elapsed + services.clock.alpha * engine.step.dt
     if (elapsed < 0) continue
@@ -194,7 +192,7 @@ export const OrientBolts = Game.System("Shooter/OrientBolts", {
     const offset = resources.tuning.get().player.muzzleOffset
     const muzzle = { x: lob.from.x + direction.x * offset, y: worldHeight(projection, view.projectileHeight), z: lob.from.y + direction.y * offset }
     const at = { x: muzzle.x + (lob.to.x - muzzle.x) * flight, y: worldHeight(projection, 4 * view.grenadeArc * flight * (1 - flight) + view.projectileHeight * (1 - flight) + 6 * flight), z: muzzle.z + (lob.to.y - muzzle.z) * flight }
-    light.lob(entity.id, at, muzzle, direction, flight, lob.effect.element === null ? 0xc8bb83 : view.elements[lob.effect.element])
+    light.lob(entity, at, muzzle, direction, flight, lob.effect.element === null ? 0xc8bb83 : view.elements[lob.effect.element])
   }
 })
 
@@ -210,8 +208,8 @@ export const FadeOccluders = Game.System("Shooter/FadeOccluders", {
   },
   services: { nodes: Game.System.service(RenderNodes) }
 }, ({ queries, services }) => {
-  const players = queries.player.each().flatMap((entity) => {
-    const node = services.nodes.get(entity.id)
+  const players = matches(queries.player).flatMap((entity) => {
+    const node = services.nodes.get(entity)
     if (node?.kind !== "player") return []
     const feet = { x: node.root.position.x, y: node.root.position.z }
     const at = toScreen(projection, feet)
@@ -219,11 +217,10 @@ export const FadeOccluders = Game.System("Shooter/FadeOccluders", {
     const half = node.body.radius * projection.zoom
     return [{ depth: depthOf(feet), left: at.x - half, right: at.x + half, top, bottom: at.y }]
   })
-  const occluders = queries.occluders.data
-  for (const entity of queries.occluders.each()) {
-    const renderable = occluders.renderable.get(entity)
+  for (const entity of matches(queries.occluders)) {
+    const renderable = queries.occluders.read(entity, "renderable")
     if (renderable.kind !== "wall" || renderable.placement !== "sorted") continue
-    const node = services.nodes.get(entity.id)
+    const node = services.nodes.get(entity)
     if (node?.kind !== "wall") continue
     const bounds = node.bounds
     const hides = players.some((player) =>

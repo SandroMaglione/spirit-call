@@ -3,7 +3,7 @@
  * schedules on a headless runtime with idle input, and the render schedule
  * `frame` and the dev panel's `ApplyDevCommands` described without running
  * (their reads and writes count). `UiRequest`
- * is sent by the UI with `runtime.send`.
+ * is sent by the UI with `Events.send`.
  *
  *   pnpm lint:game
  *

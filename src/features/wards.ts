@@ -8,6 +8,7 @@
  * reaches for an ally again after its cooldown. Wards run at the enemies'
  * pace, and stand still in a hit-stop.
  */
+import { matches } from "./matches.ts"
 import { normalizeOr, subtract, type Vec2 } from "@typeonce/ritmo-math/Vec2"
 import * as Ops from "@typeonce/ritmo/Ops"
 import type { Tuning as TuningValue } from "../config/tuning.ts"
@@ -64,50 +65,49 @@ export const UpdateWards = Game.System("Shooter/UpdateWards", {
   const dt = resources.hitStop.get().remaining > 1e-9 ? 0 : resources.time.get().dt * enemyPace(resources.slowMotion.get())
   // Warders struck this step (a burn does not cut a tether).
   const struck = new Set(events.hit.all().filter((hit) => !hit.periodic).map((hit) => hit.entity))
-  const [player] = queries.player.each()
-  const her = player === undefined ? undefined : { at: queries.player.data.position.get(player), radius: queries.player.data.hurtbox.get(player).radius }
-  const allies = queries.allies.each().map((entity) => ({ entity, id: entity.id, at: queries.allies.data.position.get(entity), kind: queries.allies.data.enemy.get(entity).kind }))
-  const { data } = queries.warders
-  const taken = new Set(queries.warders.each().flatMap((entity) => (data.ward.get(entity).ally === null ? [] : [data.ward.get(entity).ally!.id])))
+  const [player] = matches(queries.player)
+  const her = player === undefined ? undefined : { at: queries.player.read(player, "position"), radius: queries.player.read(player, "hurtbox").radius }
+  const allies = matches(queries.allies).map((entity) => ({ entity, id: entity, at: queries.allies.read(entity, "position"), kind: queries.allies.read(entity, "enemy").kind }))
+  const taken = new Set(matches(queries.warders).flatMap((entity) => (queries.warders.read(entity, "ward").ally === null ? [] : [queries.warders.read(entity, "ward").ally!.id])))
 
-  for (const entity of queries.warders.each()) {
-    const spec = tuning.enemies[data.enemy.get(entity).kind].ward
+  for (const entity of matches(queries.warders)) {
+    const spec = tuning.enemies[queries.warders.read(entity, "enemy").kind].ward
     if (spec === null) continue
-    const ward = data.ward.get(entity)
-    const at = data.position.get(entity)
+    const ward = queries.warders.read(entity, "ward")
+    const at = queries.warders.read(entity, "position")
     const drop = (): WardValue => ({ ally: null, formed: 0, wait: spec.cooldown })
     if (ward.ally !== null) {
       const ally = allies.find((candidate) => candidate.id === ward.ally!.id)
       const cut = ally === undefined ||
-        struck.has(Game.Entity.handle(entity.id, Health)) ||
-        data.stunned.get(entity).remaining > 0 ||
-        data.poise.get(entity).broken > 0 ||
+        struck.has(Game.Entity.handle(entity, Health)) ||
+        queries.warders.read(entity, "stunned").remaining > 0 ||
+        queries.warders.read(entity, "poise").broken > 0 ||
         Ops.hypot(ally.at.x - at.x, ally.at.y - at.y) > spec.range * slack ||
         (her !== undefined && crossesTether(at, ally.at, her.at, her.radius))
       if (cut) {
         taken.delete(ward.ally.id)
-        data.ward.set(entity, drop())
+        queries.warders.write(entity, "ward", drop())
       } else {
-        data.ward.set(entity, { ...ward, formed: Math.min(spec.link, ward.formed + dt) })
+        queries.warders.write(entity, "ward", { ...ward, formed: Math.min(spec.link, ward.formed + dt) })
       }
       continue
     }
     const wait = Math.max(0, ward.wait - dt)
-    if (wait > 0 || her === undefined || data.stunned.get(entity).remaining > 0) {
-      data.ward.set(entity, { ...ward, wait })
+    if (wait > 0 || her === undefined || queries.warders.read(entity, "stunned").remaining > 0) {
+      queries.warders.write(entity, "ward", { ...ward, wait })
       continue
     }
     // The ally nearest her within its range: the one she is fighting. Never itself, nor one warded already.
-    const reach = allies.filter((ally) => ally.id !== entity.id && !taken.has(ally.id) && Ops.hypot(ally.at.x - at.x, ally.at.y - at.y) <= spec.range)
+    const reach = allies.filter((ally) => ally.id !== entity && !taken.has(ally.id) && Ops.hypot(ally.at.x - at.x, ally.at.y - at.y) <= spec.range)
     const chosen = reach.reduce<(typeof reach)[number] | undefined>((best, ally) => {
       const away = (candidate: { readonly at: Vec2 }) => Ops.hypot(candidate.at.x - her.at.x, candidate.at.y - her.at.y)
       return best === undefined || away(ally) < away(best) ? ally : best
     }, undefined)
     if (chosen === undefined) {
-      data.ward.set(entity, { ...ward, wait })
+      queries.warders.write(entity, "ward", { ...ward, wait })
       continue
     }
     taken.add(chosen.id)
-    data.ward.set(entity, { ally: { handle: Game.Entity.handle(chosen.entity.id, Position), id: chosen.id }, formed: 0, wait: 0 })
+    queries.warders.write(entity, "ward", { ally: { handle: Game.Entity.handle(chosen.entity, Position), id: chosen.id }, formed: 0, wait: 0 })
   }
 })

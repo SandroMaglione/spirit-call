@@ -1,3 +1,6 @@
+import * as Command from "@typeonce/ritmo/Command"
+import * as Inspector from "@typeonce/ritmo/Inspector"
+import { matches } from "../src/features/matches.ts"
 import { describe, expect, it } from "vitest"
 import type { Vec2 } from "@typeonce/ritmo-math/Vec2"
 import * as Random from "@typeonce/ritmo/Random"
@@ -24,15 +27,15 @@ const chaserWith = (attacks: ReadonlyArray<AttackSpec>): Tuning =>
 
 const World = Game.Inspector("Test/Movesets", {
   queries: { enemies: Game.Query({ selection: { attacker: Game.Query.read(Attacker), phase: Game.Query.read(AttackPhase), position: Game.Query.read(Position) }, with: [Enemy] }) }
-}, ({ queries }) => queries.enemies.each().map((entity) => ({ ...queries.enemies.data.attacker.get(entity), phase: queries.enemies.data.phase.get(entity)._tag, position: queries.enemies.data.position.get(entity) })))
+}, ({ queries }) => matches(queries.enemies).map((entity) => ({ ...queries.enemies.read(entity, "attacker"), phase: queries.enemies.read(entity, "phase")._tag, position: queries.enemies.read(entity, "position") })))
 
 const duel = (tuning: Tuning, offset: Vec2) => {
   const run = start({ tuning })
-  const Spawn = Game.System("Test/SpawnChaser", { commands: Game.System.commands(Game.System.spawns(Enemy, ...EnemyOptionalParts)) }, ({ commands }) => {
+  const Spawn = Game.System("Test/SpawnChaser", { commands: Command.allow(Command.spawns(Enemy, ...EnemyOptionalParts)) }, ({ commands }) => {
     commands.spawnIn(RunScope, makeEnemy(tuning, "chaser", { x: center.x + offset.x, y: center.y + offset.y }))
   })
   expectOk(run.runtime.tick(Game.Schedule(ClearEnemies, Game.Schedule.applyDeferred(), Spawn, Game.Schedule.applyDeferred())))
-  return { ...run, enemy: () => run.runtime.inspect(World)[0]! }
+  return { ...run, enemy: () => Inspector.run(run.runtime, World)[0]! }
 }
 
 /** Every windup an enemy starts over `seconds`: which attack, and whether it began on the step its last recovery ended. */

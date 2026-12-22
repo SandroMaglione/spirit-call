@@ -46,6 +46,7 @@
  * Skills in `ownLook` are not drawn by the shared looks too (see
  * `presentation/effects.ts`).
  */
+import { matches } from "../features/matches.ts"
 import { lerp, normalizeOr, subtract, type Vec2 } from "@typeonce/ritmo-math/Vec2"
 import { projection, view } from "../config/view.ts"
 import { isMelee } from "../content/attacks.ts"
@@ -830,8 +831,8 @@ export const ShowSignatures = Game.System("Shooter/ShowSignatures", {
   const fx = host.fx
   const feedback = host.feedback
   const tuning = resources.tuning.get()
-  const [player] = queries.player.each()
-  if (player !== undefined) tracked.at = lerp(queries.player.data.previous.get(player), queries.player.data.position.get(player), services.clock.alpha)
+  const [player] = matches(queries.player)
+  if (player !== undefined) tracked.at = lerp(queries.player.read(player, "previous"), queries.player.read(player, "position"), services.clock.alpha)
 
   // As an ultimate is called up (the world standing still): those that rise off the floor first.
   const moment = tuning.ultimate.moment
@@ -898,13 +899,13 @@ export const ShowSignatures = Game.System("Shooter/ShowSignatures", {
     }
   }
   // Overcharged (her body glows, see `DrawPlayer`): lightning thrown out with each blow.
-  if (player !== undefined && queries.player.data.overcharged.has(player)) {
+  if (player !== undefined && queries.player.read(player, "overcharged") !== undefined) {
     for (const action of events.action.all()) {
       if (action.kind === "attack" && isMelee(action.move)) overchargeBlow(fx, action.at, action.direction, action.move.reach)
     }
   }
   // Overdriven (her body glows, see `DrawPlayer`): every shot a blaze at the muzzle, spent casings flying.
-  if (player !== undefined && queries.player.data.overdriven.has(player)) {
+  if (player !== undefined && queries.player.read(player, "overdriven") !== undefined) {
     for (const action of events.action.all()) {
       if (action.kind === "attack" && action.move.shape === "shot") overdriveShot(fx, action.at, action.direction)
     }
@@ -918,8 +919,8 @@ export const ShowSignatures = Game.System("Shooter/ShowSignatures", {
   // Barriers standing: walls of wind up off the floor, streaks running up them.
   const g = host.overlay
   const now = performance.now() / 1000
-  for (const barrier of queries.barriers.each()) {
-    const { shape, effect, remaining } = queries.barriers.data.barrier.get(barrier)
+  for (const barrier of matches(queries.barriers)) {
+    const { shape, effect, remaining } = queries.barriers.read(barrier, "barrier")
     const color = effect.element === null ? view.playerArea : view.elements[effect.element]
     const fade = Math.min(1, remaining / view.barriers.fadeSeconds)
     if (shape.kind === "wall") {
@@ -948,10 +949,9 @@ export const ShowSignatures = Game.System("Shooter/ShowSignatures", {
     }
   }
   // Riptide Bond: a thin chain from the one on the field to each enemy it holds; the snap as one goes back.
-  const turned = queries.turned.data
-  for (const enemy of queries.turned.each()) {
+  for (const enemy of matches(queries.turned)) {
     if (player === undefined) continue
-    riptideChain(g, g, tracked.at, lerp(turned.previous.get(enemy), turned.position.get(enemy), services.clock.alpha), turned.turned.get(enemy).remaining, now)
+    riptideChain(g, g, tracked.at, lerp(queries.turned.read(enemy, "previous"), queries.turned.read(enemy, "position"), services.clock.alpha), queries.turned.read(enemy, "turned").remaining, now)
   }
   for (const zap of zaps) {
     if (zap.skill !== "floodgate" || zap.path.length < 2) continue
@@ -959,18 +959,16 @@ export const ShowSignatures = Game.System("Shooter/ShowSignatures", {
     if (!lash) riptideSnap(fx, feedback, zap.path[0]!, zap.path[1]!)
   }
   // Tide Domes over the one on the field (following her smoothly), rising as cast and fading as they go.
-  const domes = queries.domes.data
-  for (const entity of queries.domes.each()) {
-    const { effect, remaining, faction } = domes.dome.get(entity)
-    const center = faction === "player" && player !== undefined ? tracked.at : domes.position.get(entity)
+  for (const entity of matches(queries.domes)) {
+    const { effect, remaining, faction } = queries.domes.read(entity, "dome")
+    const center = faction === "player" && player !== undefined ? tracked.at : queries.domes.read(entity, "position")
     const age = effect.seconds - remaining
     dome(g, g, center, effect.radius, easeOut(clamp01(age / 0.25)), Math.min(1, remaining / 0.4), now)
   }
   // Wildfire: the pyre where it was cast, and what it burns streaming back into the one on the field.
-  const pyres = queries.pyres.data
-  for (const entity of queries.pyres.each()) {
-    const { effect, remaining } = pyres.pyre.get(entity)
-    const center = pyres.position.get(entity)
+  for (const entity of matches(queries.pyres)) {
+    const { effect, remaining } = queries.pyres.read(entity, "pyre")
+    const center = queries.pyres.read(entity, "position")
     pyreBurning(fx, host.haze, g, g, center, effect.radius, easeOut(clamp01((effect.seconds - remaining) / 0.3)), Math.min(1, remaining / 0.5), now)
   }
   for (const hit of events.hit.all()) {
@@ -979,13 +977,12 @@ export const ShowSignatures = Game.System("Shooter/ShowSignatures", {
   }
   // Tidal Echo: her echo walking after her, throwing; foam as it goes.
   const shown = new Set<number>()
-  const companions = queries.companions.data
-  for (const entity of queries.companions.each()) {
-    const companion = companions.companion.get(entity)
-    const seen = companionsSeen.get(entity.id)
-    shown.add(entity.id)
-    companionsSeen.set(entity.id, { at: lerp(companions.previous.get(entity), companions.position.get(entity), services.clock.alpha), dealt: companion.dealt })
-    const node = services.nodes.get(entity.id)
+  for (const entity of matches(queries.companions)) {
+    const companion = queries.companions.read(entity, "companion")
+    const seen = companionsSeen.get(entity)
+    shown.add(entity)
+    companionsSeen.set(entity, { at: lerp(queries.companions.read(entity, "previous"), queries.companions.read(entity, "position"), services.clock.alpha), dealt: companion.dealt })
+    const node = services.nodes.get(entity)
     if (node?.kind === "companion") moveCompanion(node, companion.facing, seen !== undefined && companion.dealt > seen.dealt, companion.effect.seconds - companion.remaining, companion.remaining, services.clock.frameSeconds, now)
   }
   for (const [id, seen] of companionsSeen) {

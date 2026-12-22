@@ -1,3 +1,5 @@
+import * as Inspector from "@typeonce/ritmo/Inspector"
+import { matches } from "../src/features/matches.ts"
 import { describe, expect, it } from "vitest"
 
 import type { Touch } from "@typeonce/ritmo-browser"
@@ -24,8 +26,8 @@ const Healths = Game.Inspector("Test/Healths", {
     player: Game.Query({ selection: { health: Game.Query.read(Health) }, with: [Player] })
   }
 }, ({ queries }) => ({
-  enemies: queries.enemies.each().map((entity) => queries.enemies.data.health.get(entity).current),
-  player: queries.player.data.health.get(queries.player.each()[0]!)
+  enemies: matches(queries.enemies).map((entity) => queries.enemies.read(entity, "health").current),
+  player: queries.player.read(matches(queries.player)[0]!, "health")
 }))
 
 /** Sets every enemy's (and the player's, if given) current health. */
@@ -35,15 +37,15 @@ const setHealth = (enemies: number | undefined, player?: number) => Game.System(
     player: Game.Query({ selection: { health: Game.Query.write(Health) }, with: [Player] })
   }
 }, ({ queries }) => {
-  if (enemies !== undefined) for (const entity of queries.enemies.each()) queries.enemies.data.health.update(entity, ({ max }) => ({ current: enemies, max }))
-  if (player !== undefined) for (const entity of queries.player.each()) queries.player.data.health.update(entity, ({ max }) => ({ current: player, max }))
+  if (enemies !== undefined) for (const entity of matches(queries.enemies)) queries.enemies.update(entity, "health", ({ max }) => ({ current: enemies, max }))
+  if (player !== undefined) for (const entity of matches(queries.player)) queries.player.update(entity, "health", ({ max }) => ({ current: player, max }))
 })
 
 /** Touch play (assist off, facing world +x) with `build` and dummies at `offsets` from the player. */
 const arena = (build: BuildValue, offsets: ReadonlyArray<{ x: number; y: number }>, touch: Touch.Timeline<TouchButton>, tuning: Tuning = defaultTuning) => {
   const run = start({ tuning: { ...tuning, touch: tuningWith({ touch: { assist: { enabled: false } } }).touch }, build, touch })
   expectOk(run.runtime.tick(placeDummies(offsets, tuning)))
-  return { ...run, world: () => run.runtime.inspect(Healths) }
+  return { ...run, world: () => Inspector.run(run.runtime, Healths) }
 }
 
 /** Taps in rhythm through `moves`, each right after the previous move's recovery; returns the timeline and each tap's frame. */

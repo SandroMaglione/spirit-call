@@ -4,6 +4,8 @@
  * enemies, the Stormcaller's repelling totem, jumping sparks, and a
  * Thunderclap that holds what it strikes.
  */
+import * as Inspector from "@typeonce/ritmo/Inspector"
+import { matches } from "../src/features/matches.ts"
 import { describe, expect, it } from "vitest"
 import { normalizeOr } from "@typeonce/ritmo-math/Vec2"
 
@@ -24,15 +26,15 @@ const World = Game.Inspector("Test/Kits", {
     pools: Game.Query({ selection: { ground: Game.Query.read(Ground) } })
   }
 }, ({ queries }) => ({
-  player: queries.player.data.position.get(queries.player.each()[0]!),
-  enemies: queries.enemies.each().map((entity) => ({
-    position: queries.enemies.data.position.get(entity),
-    health: queries.enemies.data.health.get(entity).current,
-    state: queries.enemies.data.state.get(entity).current?.id ?? null,
-    stunned: queries.enemies.data.stunned.get(entity).remaining,
-    poise: queries.enemies.data.poise.get(entity)
+  player: queries.player.read(matches(queries.player)[0]!, "position"),
+  enemies: matches(queries.enemies).map((entity) => ({
+    position: queries.enemies.read(entity, "position"),
+    health: queries.enemies.read(entity, "health").current,
+    state: queries.enemies.read(entity, "state").current?.id ?? null,
+    stunned: queries.enemies.read(entity, "stunned").remaining,
+    poise: queries.enemies.read(entity, "poise")
   })),
-  pools: queries.pools.each().map((entity) => queries.pools.data.ground.get(entity))
+  pools: matches(queries.pools).map((entity) => queries.pools.read(entity, "ground"))
 }))
 
 const sturdy = tuningWith({ enemies: { dummy: { hp: 2000 } } })
@@ -41,12 +43,12 @@ const arena = (offsets: ReadonlyArray<{ x: number; y: number }>, aim: { x: numbe
   const tuning = options.tuning ?? sturdy
   const run = start({ tuning, kits: "shipped", ...options, pointer: [{ frame: 0, move: cursorAt(aim) }, ...(options.pointer ?? [])] })
   expectOk(run.runtime.tick(placeDummies(offsets, tuning)))
-  return { ...run, world: () => run.runtime.inspect(World), airborne: () => run.runtime.inspect(InAir) }
+  return { ...run, world: () => Inspector.run(run.runtime, World), airborne: () => Inspector.run(run.runtime, InAir) }
 }
-const InAir = Game.Inspector("Test/InAir", { queries: { player: Game.Query({ selection: { airborne: Game.Query.optional(Airborne) }, with: [Player] }) } }, ({ queries }) => queries.player.data.airborne.has(queries.player.each()[0]!))
+const InAir = Game.Inspector("Test/InAir", { queries: { player: Game.Query({ selection: { airborne: Game.Query.optional(Airborne) }, with: [Player] }) } }, ({ queries }) => queries.player.read(matches(queries.player)[0]!, "airborne") !== undefined)
 const press = (slot: "special" | "ultimate", frame: number) => ({ frame, press: [slot], release: [slot] })
 const FillEnergy = Game.System("Test/FillEnergy", { queries: { player: Game.Query({ selection: { energy: Game.Query.write(Energy) }, with: [Player] }) } }, ({ queries }) => {
-  for (const entity of queries.player.each()) queries.player.data.energy.set(entity, { current: defaultTuning.energy.max })
+  for (const entity of matches(queries.player)) queries.player.write(entity, "energy", { current: defaultTuning.energy.max })
 })
 
 describe("the Gunner's Flare Jump", () => {

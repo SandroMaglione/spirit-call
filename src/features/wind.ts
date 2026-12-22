@@ -3,6 +3,7 @@
  * (see `ApplyDamage`) and gliding (see `pushDecay`); slammed into a wall
  * while still moving fast, an enemy is stunned.
  */
+import { matches } from "./matches.ts"
 import * as Ops from "@typeonce/ritmo/Ops"
 import { ElementState, Game, Knockback, Player, Position, PrevPosition, Reaction, Stunned, Time, Tuning } from "../schema.ts"
 import { pushShare } from "./motion.ts"
@@ -33,21 +34,20 @@ export const SlamSwept = Game.System("Shooter/SlamSwept", {
   const dt = resources.time.get().dt
   // The share of a swept body's push covered over the step (see `IntegrateBodies`).
   const share = pushShare(rules.decay, dt)
-  const { data } = queries.bodies
-  for (const entity of queries.bodies.each()) {
-    const stunned = data.stunned.get(entity).remaining
-    if (stunned > 0) data.stunned.set(entity, { remaining: Math.max(0, stunned - dt) })
-    if (data.state.get(entity).current?.id !== "swept") continue
-    const push = data.knockback.get(entity)
+  for (const entity of matches(queries.bodies)) {
+    const stunned = queries.bodies.read(entity, "stunned").remaining
+    if (stunned > 0) queries.bodies.write(entity, "stunned", { remaining: Math.max(0, stunned - dt) })
+    if (queries.bodies.read(entity, "state").current?.id !== "swept") continue
+    const push = queries.bodies.read(entity, "knockback")
     const speed = Ops.hypot(push.x, push.y)
-    const position = data.position.get(entity)
-    const previous = data.previous.get(entity)
+    const position = queries.bodies.read(entity, "position")
+    const previous = queries.bodies.read(entity, "previous")
     const moved = Ops.hypot(position.x - previous.x, position.y - previous.y)
     if (speed <= rules.slamSpeed || moved >= speed * share * dt * 0.5) continue
     // Slammed into a wall: the push stops dead, and an enemy is stunned.
-    data.knockback.set(entity, { x: 0, y: 0 })
-    if (data.player.has(entity)) continue
-    data.stunned.set(entity, { remaining: rules.stunSeconds })
+    queries.bodies.write(entity, "knockback", { x: 0, y: 0 })
+    if (queries.bodies.read(entity, "player") !== undefined) continue
+    queries.bodies.write(entity, "stunned", { remaining: rules.stunSeconds })
     events.reaction.emit({ at: position, kind: "slam", state: "swept", faction: "player" })
   }
 })

@@ -3,6 +3,8 @@
  * every blow winds up, then comes down on a circle ahead of her; Splinters makes her blows throw rock splinters that
  * burst a moment later; the Rockburst bursts them out all around her.
  */
+import * as Inspector from "@typeonce/ritmo/Inspector"
+import { matches } from "../src/features/matches.ts"
 import { describe, expect, it } from "vitest"
 import type { Vec2 } from "@typeonce/ritmo-math/Vec2"
 
@@ -15,17 +17,16 @@ const plain = defaultTuning.classes.hammer.plain
 const sturdy = { enemies: { dummy: { hp: 100_000, knockbackTaken: 0 } } } as const
 
 const FillEnergy = Game.System("Test/FillEnergy", { queries: { player: Game.Query({ selection: { energy: Game.Query.write(Energy) }, with: [Player] }) } }, ({ queries }) => {
-  for (const entity of queries.player.each()) queries.player.data.energy.set(entity, { current: defaultTuning.energy.max })
+  for (const entity of matches(queries.player)) queries.player.write(entity, "energy", { current: defaultTuning.energy.max })
 })
 
 const World = Game.Inspector("Test/Hammer", {
   queries: { enemies: Game.Query({ selection: { health: Game.Query.read(Health), state: Game.Query.read(ElementState), stunned: Game.Query.read(Stunned) }, with: [Enemy] }) }
 }, ({ queries }) => {
-  const { data } = queries.enemies
-  return queries.enemies.each().map((entity) => ({
-    hurt: data.health.get(entity).max - data.health.get(entity).current,
-    state: data.state.get(entity).current?.id ?? null,
-    stunned: data.stunned.get(entity).remaining
+  return matches(queries.enemies).map((entity) => ({
+    hurt: queries.enemies.read(entity, "health").max - queries.enemies.read(entity, "health").current,
+    state: queries.enemies.read(entity, "state").current?.id ?? null,
+    stunned: queries.enemies.read(entity, "stunned").remaining
   }))
 })
 
@@ -34,7 +35,7 @@ const arena = (tuning: Tuning, build: { readonly character: "swordsman" | "quarr
   const run = start({ tuning, kits: "shipped", build, pointer: [{ frame: 0, move: cursorAt({ x: 300, y: 0 }) }], ...options })
   expectOk(run.runtime.tick(placeDummies(dummies, tuning)))
   expectOk(run.runtime.tick(Game.Schedule(FillEnergy)))
-  return { ...run, world: () => run.runtime.inspect(World) }
+  return { ...run, world: () => Inspector.run(run.runtime, World) }
 }
 
 /** The Swordsman fighting with the Hammer, so its moves are its own (she is no Hammer's). */

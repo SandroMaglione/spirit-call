@@ -1,3 +1,6 @@
+import * as Command from "@typeonce/ritmo/Command"
+import * as Inspector from "@typeonce/ritmo/Inspector"
+import { matches } from "../src/features/matches.ts"
 import { describe, expect, it } from "vitest"
 
 import type { Touch } from "@typeonce/ritmo-browser"
@@ -9,7 +12,7 @@ import type { LobMove, MeleeMove, ShotMove } from "../src/content/attacks.ts"
 import { EnemyOptionalParts, makeEnemy } from "../src/features/enemies.ts"
 import { Enemy, Game, Health, Lobbed, Player, Position, Projectile, RunScope, Stats, BasicAttack } from "../src/schema.ts"
 
-const Grenades = Game.Inspector("Test/Grenades", { queries: { lobbed: Game.Query({ selection: { lobbed: Game.Query.read(Lobbed) } }) } }, ({ queries }) => queries.lobbed.each().map((entity) => queries.lobbed.data.lobbed.get(entity)))
+const Grenades = Game.Inspector("Test/Grenades", { queries: { lobbed: Game.Query({ selection: { lobbed: Game.Query.read(Lobbed) } }) } }, ({ queries }) => matches(queries.lobbed).map((entity) => queries.lobbed.read(entity, "lobbed")))
 import type { BuildValue } from "../src/schema.ts"
 import { ClearEnemies, gunner, start, swordsman, plainAttack, hitBy, expectOk } from "./helpers.ts"
 
@@ -29,21 +32,21 @@ const World = Game.Inspector("Test/Weapons", {
   },
   resources: { stats: Game.System.readResource(Stats) }
 }, ({ queries, resources }) => ({
-  enemies: queries.enemies.each().map((entity) => queries.enemies.data.health.get(entity).current),
-  projectiles: queries.projectiles.each().map((entity) => queries.projectiles.data.projectile.get(entity)),
-  player: queries.player.data.position.get(queries.player.each()[0]!),
-  weapon: queries.player.data.basicAttack.get(queries.player.each()[0]!),
+  enemies: matches(queries.enemies).map((entity) => queries.enemies.read(entity, "health").current),
+  projectiles: matches(queries.projectiles).map((entity) => queries.projectiles.read(entity, "projectile")),
+  player: queries.player.read(matches(queries.player)[0]!, "position"),
+  weapon: queries.player.read(matches(queries.player)[0]!, "basicAttack"),
   moves: resources.stats.get().shots
 }))
 
 /** Touch play with the assist off (so the facing stays world +x) and only the dummies at `offsets` (along +x). */
 const range = (offsets: ReadonlyArray<number>, touch: Touch.Timeline<TouchButton>, build?: BuildValue, tuning: Tuning = defaultTuning) => {
   const run = start({ tuning: { ...tuning, touch: tuningWith({ touch: { assist: { enabled: false } } }).touch }, touch, ...(build === undefined ? {} : { build }) })
-  const Spawn = Game.System("Test/SpawnDummies", { commands: Game.System.commands(Game.System.spawns(Enemy, ...EnemyOptionalParts)) }, ({ commands }) => {
+  const Spawn = Game.System("Test/SpawnDummies", { commands: Command.allow(Command.spawns(Enemy, ...EnemyOptionalParts)) }, ({ commands }) => {
     for (const x of offsets) commands.spawnIn(RunScope, makeEnemy(tuning, "dummy", { x: center.x + x, y: center.y }))
   })
   expectOk(run.runtime.tick(Game.Schedule(ClearEnemies, Game.Schedule.applyDeferred(), Spawn, Game.Schedule.applyDeferred())))
-  return { ...run, world: () => run.runtime.inspect(World) }
+  return { ...run, world: () => Inspector.run(run.runtime, World) }
 }
 
 /** Press ATTACK on frame 0 and hold it `seconds`. */
@@ -114,12 +117,12 @@ describe("gun", () => {
     const full = gunPower.holdDelay + gunPower.chargeTime
     const run = range([], hold(full + 0.05), gunner)
     run.step(steps(full + 0.05) + 2)
-    const [thrown] = run.runtime.inspect(Grenades)
+    const [thrown] = Inspector.run(run.runtime, Grenades)
     expect(thrown?.effect.radius).toBe(grenade.radius)
     expect(thrown?.blow.heavy).toBe(true)
     expect(thrown?.blow.element).toBeNull()
     run.step(steps(grenade.flightTime + grenade.fuse) + 2)
-    expect(run.runtime.inspect(Grenades)).toEqual([])
+    expect(Inspector.run(run.runtime, Grenades)).toEqual([])
   })
 })
 

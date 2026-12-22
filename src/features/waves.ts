@@ -14,6 +14,8 @@
  * counts toward clearing a wave, but the plan is complete only once every
  * champion has fallen too.
  */
+import * as Command from "@typeonce/ritmo/Command"
+import { matches } from "./matches.ts"
 import { overlapsCircle, type Box2 } from "@typeonce/ritmo-math/Box2"
 import type { Vec2 } from "@typeonce/ritmo-math/Vec2"
 import * as Random from "@typeonce/ritmo/Random"
@@ -162,7 +164,7 @@ export const DirectWaves = Game.System("Shooter/DirectWaves", {
     time: Game.System.readResource(Time),
     twist: Game.System.readResource(Twist)
   },
-  commands: Game.System.commands(Game.System.spawns(PendingSpawn))
+  commands: Command.allow(Command.spawns(PendingSpawn))
 }, ({ queries, resources, commands }) => {
   const tuning = resources.tuning.get()
   const spec = tuning.challenges[resources.challenge.get()]
@@ -174,12 +176,12 @@ export const DirectWaves = Game.System("Shooter/DirectWaves", {
   const random = Random.draw(resources.rng)
   let { number, phase, timer, front, size, carried } = waves
   let queue = [...waves.queue]
-  const playerEntity = queries.player.each()[0]
-  const player = playerEntity === undefined ? undefined : queries.player.data.position.get(playerEntity)
+  const playerEntity = matches(queries.player)[0]
+  const player = playerEntity === undefined ? undefined : queries.player.read(playerEntity, "position")
   // The enemies standing or about to (spawn warnings), champions aside: they stay across waves.
-  const enemies = queries.enemies.each()
-  const pending = queries.pending.each()
-  const champions = enemies.filter((entity) => queries.enemies.data.enemy.get(entity).champion).length + pending.filter((entity) => queries.pending.data.pending.get(entity).champion === true).length
+  const enemies = matches(queries.enemies)
+  const pending = matches(queries.pending)
+  const champions = enemies.filter((entity) => queries.enemies.read(entity, "enemy").champion).length + pending.filter((entity) => queries.pending.read(entity, "pending").champion === true).length
   const left = enemies.length + pending.length - champions
 
   switch (phase) {

@@ -7,6 +7,8 @@
  * at once, they burst out all around her. Directions, distances, and fuses
  * are drawn from the seeded `Rng`.
  */
+import * as Command from "@typeonce/ritmo/Command"
+import { matches } from "./matches.ts"
 import type { Vec2 } from "@typeonce/ritmo-math/Vec2"
 import * as Random from "@typeonce/ritmo/Random"
 import * as Ops from "@typeonce/ritmo/Ops"
@@ -45,7 +47,7 @@ export const CastSplinters = Game.System("Shooter/CastSplinters", {
   queries: { wielders: Wielders },
   resources: { rng: Game.System.writeResource(Rng) },
   events: { cast: Game.System.readEvent(Cast), explosion: Game.System.writeEvent(Explosion) },
-  commands: Game.System.commands(Game.System.spawns(Lobbed), Game.System.inserts(Splintering))
+  commands: Command.allow(Command.spawns(Lobbed), Command.inserts(Splintering))
 }, ({ queries, resources, events, commands }) => {
   let random: Random.Random | undefined
   for (const cast of events.cast.all()) {
@@ -78,19 +80,18 @@ export const ThrowSplinters = Game.System("Shooter/ThrowSplinters", {
   queries: { throwers: Throwers },
   resources: { time: Game.System.readResource(Time), rng: Game.System.writeResource(Rng) },
   events: { action: Game.System.readEvent(Action), explosion: Game.System.readEvent(Explosion) },
-  commands: Game.System.commands(Game.System.spawns(Lobbed), Game.System.removes(Splintering))
+  commands: Command.allow(Command.spawns(Lobbed), Command.removes(Splintering))
 }, ({ queries, resources, events, commands }) => {
   const dt = resources.time.get().dt
   let random: Random.Random | undefined
-  const { data } = queries.throwers
-  for (const entity of queries.throwers.each()) {
-    const splintering = data.splintering.get(entity)
+  for (const entity of matches(queries.throwers)) {
+    const splintering = queries.throwers.read(entity, "splintering")
     const remaining = splintering.remaining - dt
-    if (remaining <= 1e-9 || !data.player.has(entity)) {
+    if (remaining <= 1e-9 || queries.throwers.read(entity, "player") === undefined) {
       commands.remove(entity, Splintering)
       continue
     }
-    data.splintering.set(entity, { ...splintering, remaining })
+    queries.throwers.write(entity, "splintering", { ...splintering, remaining })
     const landed: Array<Vec2> = []
     for (const blow of events.explosion.all()) {
       if (blow.kind === "blow" && blow.faction === "player") landed.push(blow.at)

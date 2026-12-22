@@ -1,3 +1,6 @@
+import * as Command from "@typeonce/ritmo/Command"
+import * as Inspector from "@typeonce/ritmo/Inspector"
+import { matches } from "../src/features/matches.ts"
 import { describe, expect, it } from "vitest"
 import { normalizeOr, type Vec2 } from "@typeonce/ritmo-math/Vec2"
 
@@ -25,18 +28,18 @@ const World = Game.Inspector("Test/Touch", {
   },
   resources: { controls: Game.System.readResource(Controls) }
 }, ({ queries, resources }) => ({
-  projectiles: queries.projectiles.each().map((entity) => ({ velocity: queries.projectiles.data.velocity.get(entity) })),
-  grenades: queries.grenades.each().map((entity) => queries.grenades.data.lobbed.get(entity)),
-  position: queries.player.data.position.get(queries.player.each()[0]!),
+  projectiles: matches(queries.projectiles).map((entity) => ({ velocity: queries.projectiles.read(entity, "velocity") })),
+  grenades: matches(queries.grenades).map((entity) => queries.grenades.read(entity, "lobbed")),
+  position: queries.player.read(matches(queries.player)[0]!, "position"),
   device: resources.controls.get().device,
   aimPoint: resources.controls.get().aimPoint,
-  enemies: queries.enemies.each().map((entity) => queries.enemies.data.position.get(entity))
+  enemies: matches(queries.enemies).map((entity) => queries.enemies.read(entity, "position"))
 }))
 
 const Charge = Game.System("Test/ChargeUltimate", {
   queries: { player: Game.Query({ selection: { energy: Game.Query.write(Energy) }, with: [Player] }) }
 }, ({ queries }) => {
-  for (const entity of queries.player.each()) queries.player.data.energy.set(entity, { current: defaultTuning.energy.max })
+  for (const entity of matches(queries.player)) queries.player.write(entity, "energy", { current: defaultTuning.energy.max })
 })
 
 describe("touch controls", () => {
@@ -47,14 +50,14 @@ describe("touch controls", () => {
     const right = world({ x: 1, y: 0 })
     expect(Math.hypot(velocity.x, velocity.y)).toBeCloseTo(swordsman.speed * 0.5, 6)
     expect(velocity.x / Math.hypot(velocity.x, velocity.y)).toBeCloseTo(right.x, 6)
-    expect(run.runtime.inspect(World).device).toBe("touch")
+    expect(Inspector.run(run.runtime, World).device).toBe("touch")
   })
 
   it("with the gun, each ATTACK tap fires along the facing", () => {
     // Assist off: the training dummies near the spawn would otherwise draw the aim.
     const run = start({ tuning: tuningWith({ touch: { assist: { enabled: false } } }), build: gunner, touch: [{ frame: 0, press: ["attack"], release: ["attack"] }] })
     run.step(8)
-    const shots = run.runtime.inspect(World).projectiles
+    const shots = Inspector.run(run.runtime, World).projectiles
     expect(shots).toHaveLength(1)
     const velocity = shots[0]!.velocity
     expect(velocity.y).toBeCloseTo(0, 6)
@@ -84,9 +87,9 @@ describe("touch controls", () => {
     const spec = grenadeSkill.effect
     const dragged = start({ build: gunner, touch: [{ frame: 0, press: ["special"], aim: { special: { x: 0, y: -0.5 } } }, { frame: 3, release: ["special"] }] })
     dragged.step(3)
-    expect(dragged.runtime.inspect(World).grenades).toEqual([])
+    expect(Inspector.run(dragged.runtime, World).grenades).toEqual([])
     dragged.step(1)
-    const [thrown] = dragged.runtime.inspect(World).grenades
+    const [thrown] = Inspector.run(dragged.runtime, World).grenades
     const up = world({ x: 0, y: -1 })
     expect(thrown!.to.x).toBeCloseTo(center.x + up.x * spec.maxRange * 0.5, 6)
     expect(thrown!.to.y).toBeCloseTo(center.y + up.y * spec.maxRange * 0.5, 6)
@@ -94,19 +97,19 @@ describe("touch controls", () => {
     // Assist off: the training dummies near the spawn would otherwise draw a tapped throw.
     const tapped = start({ tuning: tuningWith({ touch: { assist: { enabled: false } } }), build: gunner, touch: [{ frame: 0, press: ["special"], release: ["special"] }] })
     tapped.step(1)
-    const [tap] = tapped.runtime.inspect(World).grenades
+    const [tap] = Inspector.run(tapped.runtime, World).grenades
     expect(Math.hypot(tap!.to.x - center.x, tap!.to.y - center.y)).toBeCloseTo(spec.maxRange * defaultTuning.touch.tapThrowRange, 6)
 
     const cancelled = start({ build: gunner, touch: [{ frame: 0, press: ["special"], aim: { special: { x: 1, y: 0 } } }, { frame: 3, cancel: ["special"] }] })
     cancelled.step(6)
-    expect(cancelled.runtime.inspect(World).grenades).toEqual([])
+    expect(Inspector.run(cancelled.runtime, World).grenades).toEqual([])
   })
 
   describe("lands what arcs on the enemy the assist picks, never at a point to aim (docs/aspects.md, \"Aiming on touch\")", () => {
     // One dummy, off the facing and nearer than the touch aim's set distance.
     const dummy = { x: center.x + 150, y: center.y + 80 }
     const alone = (run: ReturnType<typeof start>) => {
-      const Spawn = Game.System("Test/SpawnDummy", { commands: Game.System.commands(Game.System.spawns(Enemy, ...EnemyOptionalParts)) }, ({ commands }) => {
+      const Spawn = Game.System("Test/SpawnDummy", { commands: Command.allow(Command.spawns(Enemy, ...EnemyOptionalParts)) }, ({ commands }) => {
         commands.spawnIn(RunScope, makeEnemy(defaultTuning, "dummy", dummy))
       })
       expectOk(run.runtime.tick(Game.Schedule(ClearEnemies, Game.Schedule.applyDeferred(), Spawn, Game.Schedule.applyDeferred())))
@@ -120,11 +123,11 @@ describe("touch controls", () => {
       const run = alone(start({ build: gunner, touch: [{ frame: 0, press: ["attack"] }, { frame: release, release: ["attack"] }] }))
       run.step(release)
       // Held, the aim is the dummy itself (the opening shot pushed it), so what the cue shows is where it lands.
-      const held = run.runtime.inspect(World)
+      const held = Inspector.run(run.runtime, World)
       expect(held.aimPoint.x).toBeCloseTo(held.enemies[0]!.x, 6)
       expect(held.aimPoint.y).toBeCloseTo(held.enemies[0]!.y, 6)
       run.step(2)
-      const [thrown] = run.runtime.inspect(World).grenades
+      const [thrown] = Inspector.run(run.runtime, World).grenades
       expect(Math.hypot(held.aimPoint.x - center.x, held.aimPoint.y - center.y)).toBeLessThan((power.move as LobMove).maxRange)
       expect(Math.hypot(thrown!.to.x - held.enemies[0]!.x, thrown!.to.y - held.enemies[0]!.y)).toBeLessThan(10)
     })
@@ -132,7 +135,7 @@ describe("touch controls", () => {
     it("a tapped grenade skill is set down on it", () => {
       const run = alone(start({ build: gunner, touch: [{ frame: 0, press: ["special"], release: ["special"] }] }))
       run.step(1)
-      const [tap] = run.runtime.inspect(World).grenades
+      const [tap] = Inspector.run(run.runtime, World).grenades
       expect(tap!.to.x).toBeCloseTo(dummy.x, 6)
       expect(tap!.to.y).toBeCloseTo(dummy.y, 6)
     })
@@ -164,10 +167,10 @@ describe("touch controls", () => {
     const thrown = start({ tuning: withVolley(tuningWith({ touch: { assist: { enabled: false } } })), build: gunner, touch: [{ frame: 0, press: ["ultimate"] }, { frame: 2, release: ["ultimate"] }] })
     expectOk(thrown.runtime.tick(Game.Schedule(Charge)))
     thrown.step(2)
-    expect(thrown.runtime.inspect(World).grenades).toEqual([])
+    expect(Inspector.run(thrown.runtime, World).grenades).toEqual([])
     thrown.step(1)
-    const [first] = thrown.runtime.inspect(World).grenades
-    expect(thrown.runtime.inspect(World).grenades).toHaveLength(spec.shells)
+    const [first] = Inspector.run(thrown.runtime, World).grenades
+    expect(Inspector.run(thrown.runtime, World).grenades).toHaveLength(spec.shells)
     expect(Math.hypot(first!.to.x - center.x, first!.to.y - center.y)).toBeCloseTo(spec.maxRange * defaultTuning.touch.tapThrowRange, 6)
   })
 
@@ -244,30 +247,30 @@ describe("touch controls", () => {
   it("starts as touch on a phone, before anything is touched, until a key is used", () => {
     const run = start({ device: "touch", keys: [{ frame: 10, press: ["up"] }] })
     run.step(6)
-    expect(run.runtime.inspect(World).device).toBe("touch")
+    expect(Inspector.run(run.runtime, World).device).toBe("touch")
     run.step(6)
-    expect(run.runtime.inspect(World).device).toBe("desktop")
+    expect(Inspector.run(run.runtime, World).device).toBe("desktop")
   })
 
   it("switches back to keyboard and mouse as soon as they are used", () => {
     const run = start({ touch: [{ frame: 0, sticks: { move: { x: 1, y: 0 } } }, { frame: 5, sticks: { move: null } }], keys: [{ frame: 10, press: ["up"] }] })
     run.step(6)
-    expect(run.runtime.inspect(World).device).toBe("touch")
+    expect(Inspector.run(run.runtime, World).device).toBe("touch")
     run.step(6)
-    expect(run.runtime.inspect(World).device).toBe("desktop")
+    expect(Inspector.run(run.runtime, World).device).toBe("desktop")
   })
 
   it("keeps the aim still when there is no player (game over)", () => {
     const run = start({ touch: [{ frame: 0, sticks: { move: { x: 1, y: 0 } }, press: ["attack"] }] })
     run.step(2)
-    const Remove = Game.System("Test/RemovePlayer", { queries: { player: Game.Query({ selection: { position: Game.Query.read(Position) }, with: [Player] }) }, commands: Game.System.commands(Game.System.despawns(Player)) }, ({ queries, commands }) => {
-      for (const entity of queries.player.each()) commands.despawn(entity)
+    const Remove = Game.System("Test/RemovePlayer", { queries: { player: Game.Query({ selection: { position: Game.Query.read(Position) }, with: [Player] }) }, commands: Command.allow(Command.despawns(Player)) }, ({ queries, commands }) => {
+      for (const entity of matches(queries.player)) commands.despawn(entity)
     })
     expectOk(run.runtime.tick(Game.Schedule(Remove, Game.Schedule.applyDeferred())))
     const AimPoint = Game.Inspector("Test/AimPoint", { resources: { controls: Game.System.readResource(Controls) } }, ({ resources }) => resources.controls.get())
-    const before = run.runtime.inspect(AimPoint).aimPoint
+    const before = Inspector.run(run.runtime, AimPoint).aimPoint
     run.step(30)
-    const after = run.runtime.inspect(AimPoint)
+    const after = Inspector.run(run.runtime, AimPoint)
     expect(after.aimPoint).toEqual(before)
     expect(after.attackHeld).toBe(false)
   })

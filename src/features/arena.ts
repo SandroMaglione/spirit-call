@@ -3,6 +3,7 @@
  * boundary walls, pillars, low walls, and hazards, spawned with each run (so
  * a run of another challenge stands in another arena).
  */
+import * as Command from "@typeonce/ritmo/Command"
 import { around, type Box2 } from "@typeonce/ritmo-math/Box2"
 import * as Ops from "@typeonce/ritmo/Ops"
 import type { Tuning as TuningValue } from "../config/tuning.ts"
@@ -76,7 +77,7 @@ export const arenaOf = (tuning: TuningValue, challenge: keyof TuningValue["chall
 /** Boundary walls around `[0, width] × [0, height]`, then the challenge's arena: pillars, low walls, and hazards. */
 export const SpawnArena = Game.System("Shooter/SpawnArena", {
   resources: { tuning: Game.System.readResource(Tuning), challenge: Game.System.readResource(Challenge) },
-  commands: Game.System.commands(Game.System.spawns(LowWall, Position, Renderable, Ground))
+  commands: Command.allow(Command.spawns(LowWall, Position, Renderable, Ground))
 }, ({ resources, commands }) => {
   const tuning = resources.tuning.get()
   const id = arenaOf(tuning, resources.challenge.get())

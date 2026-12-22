@@ -3,6 +3,9 @@
  * reinforcements as a wave thins out, elite enemies, and the arenas with
  * their hazards.
  */
+import * as Command from "@typeonce/ritmo/Command"
+import * as Inspector from "@typeonce/ritmo/Inspector"
+import { matches } from "../src/features/matches.ts"
 import { describe, expect, it } from "vitest"
 import * as Random from "@typeonce/ritmo/Random"
 
@@ -27,17 +30,17 @@ const World = Game.Inspector("Test/Encounters", {
   },
   resources: { waves: Game.System.readResource(Waves) }
 }, ({ queries, resources }) => ({
-  player: queries.player.data.health.get(queries.player.each()[0]!),
-  playerState: queries.player.data.state.get(queries.player.each()[0]!).current?.id ?? null,
-  enemies: queries.enemies.each().map((entity) => ({ kind: queries.enemies.data.enemy.get(entity).kind, health: queries.enemies.data.health.get(entity), elite: queries.enemies.data.elite.get(entity) ?? null })),
-  pools: queries.pools.each().map((entity) => queries.pools.data.ground.get(entity)),
-  walls: queries.walls.each().length,
+  player: queries.player.read(matches(queries.player)[0]!, "health"),
+  playerState: queries.player.read(matches(queries.player)[0]!, "state").current?.id ?? null,
+  enemies: matches(queries.enemies).map((entity) => ({ kind: queries.enemies.read(entity, "enemy").kind, health: queries.enemies.read(entity, "health"), elite: queries.enemies.read(entity, "elite") ?? null })),
+  pools: matches(queries.pools).map((entity) => queries.pools.read(entity, "ground")),
+  walls: queries.walls.count(),
   waves: resources.waves.get()
 }))
 
 /** Spawns `kind` (an elite of `elite`) at `offset` from the player, alone. */
 const alone = (run: ReturnType<typeof start>, kind: Parameters<typeof makeEnemy>[1], offset: { x: number; y: number }, elite: Parameters<typeof makeEnemy>[5] = null) => {
-  const Spawn = Game.System("Test/SpawnElite", { commands: Game.System.commands(Game.System.spawns(Enemy, ...EnemyOptionalParts)) }, ({ commands }) => {
+  const Spawn = Game.System("Test/SpawnElite", { commands: Command.allow(Command.spawns(Enemy, ...EnemyOptionalParts)) }, ({ commands }) => {
     commands.spawnIn(RunScope, makeEnemy(plainEnemies(defaultTuning), kind, { x: center.x + offset.x, y: center.y + offset.y }, 1, 1, elite))
   })
   expectOk(run.runtime.tick(Game.Schedule(ClearEnemies, Game.Schedule.applyDeferred(), Spawn, Game.Schedule.applyDeferred())))
@@ -72,49 +75,49 @@ describe("where enemies come in", () => {
 
   /** Despawns `count` enemies of the field, as if they had fallen. */
   const defeat = (run: ReturnType<typeof start>, count: number) => {
-    const Defeat = Game.System("Test/Defeat", { queries: { enemies: Game.Query({ selection: { enemy: Game.Query.read(Enemy) } }) }, commands: Game.System.commands(Game.System.despawns(Enemy)) }, ({ queries, commands }) => {
-      for (const entity of queries.enemies.each().slice(0, count)) commands.despawn(entity)
+    const Defeat = Game.System("Test/Defeat", { queries: { enemies: Game.Query({ selection: { enemy: Game.Query.read(Enemy) } }) }, commands: Command.allow(Command.despawns(Enemy)) }, ({ queries, commands }) => {
+      for (const entity of matches(queries.enemies).slice(0, count)) commands.despawn(entity)
     })
     expectOk(run.runtime.tick(Game.Schedule(Defeat, Game.Schedule.applyDeferred())))
   }
 
   /** Steps until wave 1 has come in and its spawn warnings have become enemies. */
   const firstWave = (run: ReturnType<typeof start>) => {
-    for (let step = 0; step < steps(8) && run.runtime.inspect(World).waves.phase !== "fighting"; step++) run.step()
-    expect(run.runtime.inspect(World).waves.number).toBe(1)
+    for (let step = 0; step < steps(8) && Inspector.run(run.runtime, World).waves.phase !== "fighting"; step++) run.step()
+    expect(Inspector.run(run.runtime, World).waves.number).toBe(1)
     run.step(steps(defaultTuning.waves.spawnWarning) + 5)
   }
 
   it("lets a wave of two be fought before the next comes: First Blood's first wave waits for kills", () => {
     const run = start({ waves: true, challenge: "firstBlood" })
     firstWave(run)
-    expect(run.runtime.inspect(World).waves.size).toBe(2)
+    expect(Inspector.run(run.runtime, World).waves.size).toBe(2)
     // Nobody falls: the wave stays alone, however long it takes.
     run.step(steps(5))
-    expect(run.runtime.inspect(World).waves.number).toBe(1)
-    expect(run.runtime.inspect(World).enemies).toHaveLength(2)
+    expect(Inspector.run(run.runtime, World).waves.number).toBe(1)
+    expect(Inspector.run(run.runtime, World).enemies).toHaveLength(2)
     // One falls: now the next comes in.
     defeat(run, 1)
     run.step(steps(defaultTuning.waves.reinforceDelay) + 15)
-    expect(run.runtime.inspect(World).waves.number).toBe(2)
+    expect(Inspector.run(run.runtime, World).waves.number).toBe(2)
   })
 
   it("sends the next wave in once most of a big one has fallen, before it is cleared", () => {
     const run = start({ waves: true, challenge: "gauntlet3" })
     firstWave(run)
-    const size = run.runtime.inspect(World).waves.size
+    const size = Inspector.run(run.runtime, World).waves.size
     const needed = reinforceAfter(defaultTuning, size)
     expect(size).toBeGreaterThan(3)
     expect(needed).toBeLessThan(size)
     // One short of the share: still this wave.
     defeat(run, needed - 1)
     run.step(steps(defaultTuning.waves.reinforceDelay) + 5)
-    expect(run.runtime.inspect(World).waves.number).toBe(1)
+    expect(Inspector.run(run.runtime, World).waves.number).toBe(1)
     // The share has fallen: the next comes in while the rest still stand.
     defeat(run, 1)
     run.step(steps(defaultTuning.waves.reinforceDelay) + 5)
-    expect(run.runtime.inspect(World).waves.number).toBe(2)
-    expect(run.runtime.inspect(World).enemies.length).toBeGreaterThan(0)
+    expect(Inspector.run(run.runtime, World).waves.number).toBe(2)
+    expect(Inspector.run(run.runtime, World).enemies.length).toBeGreaterThan(0)
   })
 
   it("needs about 70% of a wave to fall, and always at least one enemy", () => {
@@ -131,11 +134,11 @@ describe("elite enemies", () => {
   it("are tougher and carry their element: a fire elite leaves fire behind as it moves", () => {
     const run = start()
     alone(run, "chaser", { x: 400, y: 0 }, "fire")
-    const [elite] = run.runtime.inspect(World).enemies
+    const [elite] = Inspector.run(run.runtime, World).enemies
     expect(elite!.health.max).toBe(Math.round(defaultTuning.enemies.chaser.hp * rules.health))
     expect(elite!.elite?.element).toBe("fire")
     run.step(steps(1.5))
-    expect(run.runtime.inspect(World).pools.filter((pool) => pool.element === "fire").length).toBeGreaterThan(0)
+    expect(Inspector.run(run.runtime, World).pools.filter((pool) => pool.element === "fire").length).toBeGreaterThan(0)
   })
 
   it("set her burning when a fire elite's blow lands", () => {
@@ -146,7 +149,7 @@ describe("elite enemies", () => {
     let burning = false
     for (let step = 0; step < steps(4) && !burning; step++) {
       run.step()
-      burning = run.runtime.inspect(World).playerState === "burning"
+      burning = Inspector.run(run.runtime, World).playerState === "burning"
     }
     expect(burning).toBe(true)
   })
@@ -155,25 +158,25 @@ describe("elite enemies", () => {
     // A thunder elite that never attacks otherwise, right beside her.
     const tuning = tuningWith({ enemies: { guardian: { attacks: [], speed: 0 } } })
     const run = start({ tuning })
-    const Spawn = Game.System("Test/SpawnThunder", { commands: Game.System.commands(Game.System.spawns(Enemy, ...EnemyOptionalParts)) }, ({ commands }) => {
+    const Spawn = Game.System("Test/SpawnThunder", { commands: Command.allow(Command.spawns(Enemy, ...EnemyOptionalParts)) }, ({ commands }) => {
       commands.spawnIn(RunScope, makeEnemy(tuning, "guardian", { x: center.x + 80, y: center.y }, 1, 1, "thunder"))
     })
     expectOk(run.runtime.tick(Game.Schedule(ClearEnemies, Game.Schedule.applyDeferred(), Spawn, Game.Schedule.applyDeferred())))
-    const full = run.runtime.inspect(World).player.current
+    const full = Inspector.run(run.runtime, World).player.current
     let charged = false
     for (let step = 0; step < steps(rules.discharge.every + rules.discharge.windup + 1); step++) {
       run.step()
-      charged ||= run.runtime.inspect(World).enemies[0]!.elite?.charging !== null
+      charged ||= Inspector.run(run.runtime, World).enemies[0]!.elite?.charging !== null
     }
     expect(charged).toBe(true)
-    expect(run.runtime.inspect(World).player.current).toBeLessThan(full)
+    expect(Inspector.run(run.runtime, World).player.current).toBeLessThan(full)
   })
 })
 
 describe("arenas", () => {
   it("stand each challenge in its arena: the kilnworks has fire trenches walled on two sides, low walls, and pillars", () => {
     const run = start({ arena: "kilnworks" })
-    const world = run.runtime.inspect(World)
+    const world = Inspector.run(run.runtime, World)
     const spec = defaultTuning.arenas.kilnworks
     expect(world.pools.filter((pool) => pool.timer === null && pool.element === "fire")).toHaveLength(spec.hazards.length)
     expect(world.walls).toBe(4 + spec.pillars.length + (spec.props?.length ?? 0) + spec.walls.length + 2 * spec.hazards.length)
@@ -182,16 +185,16 @@ describe("arenas", () => {
   it("keep hazards for good, and a fire trench put out by water burns again after a while", () => {
     const run = start({ arena: "kilnworks" })
     const at = middleOf(hazardBoxes(defaultTuning, "kilnworks")[0]!.box)
-    const Douse = Game.System("Test/Douse", { commands: Game.System.commands(Game.System.spawns(Ground)) }, ({ commands }) => {
+    const Douse = Game.System("Test/Douse", { commands: Command.allow(Command.spawns(Ground)) }, ({ commands }) => {
       commands.spawnIn(RunScope, makeGround({ element: "water", radius: 40, seconds: 0.5 }, at, 50, true))
     })
     expectOk(run.runtime.tick(Game.Schedule(Douse, Game.Schedule.applyDeferred())))
     run.step(3)
-    const doused = () => run.runtime.inspect(World).pools.find((pool) => pool.timer === null && pool.center.x === at.x && pool.center.y === at.y)!
+    const doused = () => Inspector.run(run.runtime, World).pools.find((pool) => pool.timer === null && pool.center.x === at.x && pool.center.y === at.y)!
     expect(doused().out).toBeGreaterThan(0)
     run.step(steps(defaultTuning.hazards.relightSeconds) + 2)
     expect(doused().out).toBe(0)
-    expect(run.runtime.inspect(World).pools.filter((pool) => pool.timer === null)).toHaveLength(defaultTuning.arenas.kilnworks.hazards.length)
+    expect(Inspector.run(run.runtime, World).pools.filter((pool) => pool.timer === null)).toHaveLength(defaultTuning.arenas.kilnworks.hazards.length)
   })
 
   it("burn whoever walks into a fire trench", () => {
@@ -199,8 +202,8 @@ describe("arenas", () => {
     const run = start({ arena: "kilnworks" })
     alone(run, "dummy", { x: pit.x - center.x, y: pit.y - center.y })
     run.step(3)
-    const Burning = Game.Inspector("Test/Burning", { queries: { enemies: Game.Query({ selection: { state: Game.Query.read(ElementState) }, with: [Enemy] }) } }, ({ queries }) => queries.enemies.data.state.get(queries.enemies.each()[0]!).current?.id ?? null)
-    expect(run.runtime.inspect(Burning)).toBe("burning")
+    const Burning = Game.Inspector("Test/Burning", { queries: { enemies: Game.Query({ selection: { state: Game.Query.read(ElementState) }, with: [Enemy] }) } }, ({ queries }) => queries.enemies.read(matches(queries.enemies)[0]!, "state").current?.id ?? null)
+    expect(Inspector.run(run.runtime, Burning)).toBe("burning")
   })
 })
 
@@ -227,12 +230,12 @@ describe("enemies keeping out of hazards", () => {
     const box = hazardBoxes(tuning, "kilnworks")[0]!.box
     const run = start({ arena: "kilnworks", tuning })
     alone(run, "chaser", { x: box.maxX + 80 - center.x, y: box.minY + 50 - center.y })
-    const Where = Game.Inspector("Test/Where", { queries: { enemies: Game.Query({ selection: { position: Game.Query.read(Position) }, with: [Enemy] }) } }, ({ queries }) => queries.enemies.data.position.get(queries.enemies.each()[0]!))
+    const Where = Game.Inspector("Test/Where", { queries: { enemies: Game.Query({ selection: { position: Game.Query.read(Position) }, with: [Enemy] }) } }, ({ queries }) => queries.enemies.read(matches(queries.enemies)[0]!, "position"))
     let entered = false
     let closest = Infinity
     for (let step = 0; step < steps(5); step++) {
       run.step()
-      const at = run.runtime.inspect(Where)
+      const at = Inspector.run(run.runtime, Where)
       entered ||= at.x > box.minX && at.x < box.maxX && at.y > box.minY && at.y < box.maxY
       closest = Math.min(closest, Math.hypot(at.x - center.x, at.y - center.y))
     }
@@ -268,11 +271,11 @@ describe("enemies reading her", () => {
     const tuning = tuningWith({ enemies: { chaser: { attacks: [] } }, crowd: { minOrbitSeconds: 0 }, reading: { patience: 100 } })
     const run = start({ tuning, pointer: [{ frame: 0, move: cursorAt({ x: 300, y: 0 }) }] })
     alone(run, "chaser", { x: 300, y: 0 })
-    const Where = Game.Inspector("Test/Wary", { queries: { enemies: Game.Query({ selection: { position: Game.Query.read(Position) }, with: [Enemy] }) } }, ({ queries }) => queries.enemies.data.position.get(queries.enemies.each()[0]!))
+    const Where = Game.Inspector("Test/Wary", { queries: { enemies: Game.Query({ selection: { position: Game.Query.read(Position) }, with: [Enemy] }) } }, ({ queries }) => queries.enemies.read(matches(queries.enemies)[0]!, "position"))
     let closest = Infinity
     for (let step = 0; step < steps(3); step++) {
       run.step()
-      const at = run.runtime.inspect(Where)
+      const at = Inspector.run(run.runtime, Where)
       closest = Math.min(closest, Math.hypot(at.x - center.x, at.y - center.y))
     }
     expect(closest).toBeGreaterThan(threat - 40)

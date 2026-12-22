@@ -3,6 +3,8 @@
  * random directions, topped up every step. Used by `scripts/stress.ts`
  * (headless timing) and by the browser with `?stress=enemies,projectiles`.
  */
+import * as Command from "@typeonce/ritmo/Command"
+import { matches } from "../features/matches.ts"
 import * as Random from "@typeonce/ritmo/Random"
 import type { Tuning as TuningValue } from "../config/tuning.ts"
 import { tuningWith } from "../config/tuning.ts"
@@ -35,7 +37,7 @@ export const makeStress = (tuning: TuningValue, load: StressLoad) => {
   const inArena = () => ({ x: random.range(80, tuning.arena.width - 80), y: random.range(80, tuning.arena.height - 80) })
 
   const populate = Game.System("Stress/Populate", {
-    commands: Game.System.commands(Game.System.spawns(Enemy, ...EnemyOptionalParts, Invulnerable))
+    commands: Command.allow(Command.spawns(Enemy, ...EnemyOptionalParts, Invulnerable))
   }, ({ commands }) => {
     for (let index = 0; index < load.enemies; index++) {
       const kind = load.mixed ? kinds[index % kinds.length]! : "dummy"
@@ -50,10 +52,10 @@ export const makeStress = (tuning: TuningValue, load: StressLoad) => {
       projectiles: Game.Query({ selection: { projectile: Game.Query.read(Projectile) } }),
       player: Game.Query({ selection: { invulnerable: Game.Query.write(Invulnerable) }, with: [Player] })
     },
-    commands: Game.System.commands(Game.System.spawns(Projectile))
+    commands: Command.allow(Command.spawns(Projectile))
   }, ({ queries, commands }) => {
-    if (load.mixed) for (const entity of queries.player.each()) queries.player.data.invulnerable.set(entity, { remaining: 1e9 })
-    for (let count = queries.projectiles.each().length; count < load.projectiles; count++) {
+    if (load.mixed) for (const entity of matches(queries.player)) queries.player.write(entity, "invulnerable", { remaining: 1e9 })
+    for (let count = queries.projectiles.count(); count < load.projectiles; count++) {
       const angle = random.next() * Math.PI * 2
       const speed = 600 + random.next() * 600
       commands.spawnIn(RunScope, makeProjectile(inArena(), { x: Math.cos(angle) * speed, y: Math.sin(angle) * speed }, {

@@ -3,6 +3,8 @@
  * one elemental moment carrying the character's own element, and the rules
  * of owning and equipping them.
  */
+import * as Inspector from "@typeonce/ritmo/Inspector"
+import { matches } from "../src/features/matches.ts"
 import { describe, expect, it } from "vitest"
 
 import { createAccount, select, teamProblems, unlock, validAspects } from "../src/account/account.ts"
@@ -27,7 +29,7 @@ const World = Game.Inspector("Test/Aspects", {
     enemies: Game.Query({ selection: { position: Game.Query.read(Position), health: Game.Query.read(Health), state: Game.Query.read(ElementState) }, with: [Enemy] })
   }
 }, ({ queries }) => ({
-  enemies: queries.enemies.each().map((entity) => ({ position: queries.enemies.data.position.get(entity), health: queries.enemies.data.health.get(entity).current, state: queries.enemies.data.state.get(entity).current?.id ?? null }))
+  enemies: matches(queries.enemies).map((entity) => ({ position: queries.enemies.read(entity, "position"), health: queries.enemies.read(entity, "health").current, state: queries.enemies.read(entity, "state").current?.id ?? null }))
 }))
 
 const sturdy = tuningWith({ enemies: { dummy: { hp: 2000, knockbackTaken: 0 } } })
@@ -36,7 +38,7 @@ const arena = (build: BuildValue, offsets: ReadonlyArray<{ x: number; y: number 
   const tuning = options.tuning ?? sturdy
   const run = start({ tuning, kits: "shipped", build, ...options, pointer: [{ frame: 0, move: cursorAt(aim) }, ...(options.pointer ?? [])] })
   expectOk(run.runtime.tick(placeDummies(offsets, tuning)))
-  return { ...run, world: () => run.runtime.inspect(World) }
+  return { ...run, world: () => Inspector.run(run.runtime, World) }
 }
 /** Presses of the attack, `gap` steps apart from `first`. */
 const taps = (count: number, first: number, gap: number) =>
@@ -44,7 +46,7 @@ const taps = (count: number, first: number, gap: number) =>
 
 /** Every enemy in a state (soaked, by someone else), for a long while. */
 const Soak = Game.System("Test/SoakAll", { queries: { enemies: Game.Query({ selection: { state: Game.Query.write(ElementState) }, with: [Enemy] }) } }, ({ queries }) => {
-  for (const entity of queries.enemies.each()) queries.enemies.data.state.set(entity, { current: { id: "soaked", remaining: 60, atk: 0, nextTick: 0, charges: false } })
+  for (const entity of matches(queries.enemies)) queries.enemies.write(entity, "state", { current: { id: "soaked", remaining: 60, atk: 0, nextTick: 0, charges: false } })
 })
 
 const context = (extra: Partial<MoveContext>): MoveContext => ({ step: 0, finisher: false, power: false, dash: false, counter: false, lastRound: false, serial: 0, ...extra })
@@ -143,7 +145,7 @@ describe("Duelist (Blade)", () => {
     const dashStrike = (perfect: boolean, build: BuildValue = duelist) => {
       const run = arena(build, [{ x: 120, y: 0 }], { x: 300, y: 0 }, { pointer: [{ frame: 1, press: ["primary"] }, { frame: 2, release: ["primary"] }] })
       const Dashing = Game.System("Test/Dashing", { queries: { player: Game.Query({ selection: { dash: Game.Query.write(Dash) }, with: [Player] }) } }, ({ queries }) => {
-        for (const entity of queries.player.each()) queries.player.data.dash.update(entity, (dash) => ({ ...dash, since: 0.02, perfect }))
+        for (const entity of matches(queries.player)) queries.player.update(entity, "dash", (dash) => ({ ...dash, since: 0.02, perfect }))
       })
       expectOk(run.runtime.tick(Game.Schedule(Dashing)))
       run.step(steps(0.4))
@@ -217,11 +219,11 @@ describe("Whirlpool (Disc)", () => {
 
 describe("Lightning Rod (Staff)", () => {
   it("plants a rod with its charged attack, which zaps the nearest enemy with her element (the Stormcaller's charges)", () => {
-    const Rods = Game.Inspector("Test/Rods", { queries: { totems: Game.Query({ selection: { totem: Game.Query.read(Totem) } }) } }, ({ queries }) => queries.totems.each().map((entity) => queries.totems.data.totem.get(entity)))
+    const Rods = Game.Inspector("Test/Rods", { queries: { totems: Game.Query({ selection: { totem: Game.Query.read(Totem) } }) } }, ({ queries }) => matches(queries.totems).map((entity) => queries.totems.read(entity, "totem")))
     // Off her line, so only the rod (not the charged bolt) reaches it.
     const run = arena({ character: "stormcaller", aspect: "lightningRod" as AspectId }, [{ x: 100, y: 120 }], { x: 300, y: 0 }, { pointer: charge("staff") })
     run.step(steps(1.4))
-    const [rod] = run.runtime.inspect(Rods)
+    const [rod] = Inspector.run(run.runtime, Rods)
     expect(rod?.effect.element).toBe("thunder")
     expect(rod?.effect.heal).toBe(0)
     run.step(steps(1))

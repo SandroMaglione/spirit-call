@@ -1,3 +1,4 @@
+import * as Condition from "@typeonce/ritmo/Condition"
 import { Clock } from "@typeonce/ritmo"
 
 import { step } from "../config/clock.ts"
@@ -14,7 +15,7 @@ export const AdvanceTime = Clock.system(Game, { name: "Shooter/AdvanceTime", res
 /** Runs perfect-dodge slow motion down by the step's time; frozen while paused, with the clock. */
 export const TickSlowMotion = Game.System("Shooter/TickSlowMotion", {
   resources: { time: Game.System.readResource(Time), slowMotion: Game.System.writeResource(SlowMotion) },
-  when: [Game.Condition.not(paused)]
+  when: [Condition.not(paused)]
 }, ({ resources }) => {
   const slow = resources.slowMotion.get()
   if (slow.remaining > 0) resources.slowMotion.set({ ...slow, remaining: Math.max(0, slow.remaining - resources.time.get().dt) })

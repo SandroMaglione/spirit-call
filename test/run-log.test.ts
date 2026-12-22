@@ -1,3 +1,4 @@
+import * as Inspector from "@typeonce/ritmo/Inspector"
 import { describe, expect, it } from "vitest"
 
 import { defaultTuning } from "../src/config/tuning.ts"
@@ -11,7 +12,7 @@ describe("run log", () => {
     // Standing still against the swarm: its enemies come and strike.
     const run = start({ waves: true, challenge: "swarm", kits: "shipped" })
     run.step(steps(40))
-    const log = run.runtime.inspect(Log)
+    const log = Inspector.run(run.runtime, Log)
     expect(log.waves[0]).toMatchObject({ wave: 1, startedAt: expect.any(Number) })
     const fromEnemies = log.hurts.filter((hurt) => hurt.enemy !== null)
     expect(fromEnemies.length).toBeGreaterThan(0)
@@ -28,7 +29,7 @@ describe("run log", () => {
   it("counts each skill's uses and the blows it lands, and dashes", () => {
     const run = start({ waves: true, challenge: "swarm", kits: "shipped", keys: [...doubleTap("left", 10), { frame: steps(6), press: ["special"], release: ["special"] }] })
     run.step(steps(8))
-    const log = run.runtime.inspect(Log)
+    const log = Inspector.run(run.runtime, Log)
     const special = defaultTuning.characters.swordsman.skills.special
     expect(log.skills).toContainEqual(expect.objectContaining({ character: "swordsman", skill: special, uses: 1 }))
     expect(log.dashes).toBe(1)
@@ -37,8 +38,8 @@ describe("run log", () => {
   it("starts over with every run", () => {
     const run = start({ waves: true, challenge: "swarm", kits: "shipped" })
     run.step(steps(20))
-    expect(run.runtime.inspect(Log).waves.length).toBeGreaterThan(0)
+    expect(Inspector.run(run.runtime, Log).waves.length).toBeGreaterThan(0)
     const fresh = start({ waves: true, challenge: "swarm", kits: "shipped" })
-    expect(fresh.runtime.inspect(Log)).toEqual({ waves: [], hurts: [], members: [], skills: [], knockouts: [], dashes: 0, switches: 0 })
+    expect(Inspector.run(fresh.runtime, Log)).toEqual({ waves: [], hurts: [], members: [], skills: [], knockouts: [], dashes: 0, switches: 0 })
   })
 })

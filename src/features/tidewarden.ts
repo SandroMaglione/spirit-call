@@ -11,6 +11,8 @@
  * it), its attacks strike for her side (`UpdateAttacks`), and it and its old
  * side go for each other (`SteerEnemies`). Then it goes back.
  */
+import * as Command from "@typeonce/ritmo/Command"
+import { matches } from "./matches.ts"
 import { normalizeOr, subtract } from "@typeonce/ritmo-math/Vec2"
 import * as Ops from "@typeonce/ritmo/Ops"
 import { elements } from "../content/elements.ts"
@@ -32,12 +34,12 @@ export const CastTidewarden = Game.System("Shooter/CastTidewarden", {
     })
   },
   events: { cast: Game.System.readEvent(Cast), damage: Game.System.writeEvent(Damage), zap: Game.System.writeEvent(Zap) },
-  commands: Game.System.commands(Game.System.spawns(Position, Dome, Hitbox), Game.System.inserts(Turned), Game.System.despawns(Dome))
+  commands: Command.allow(Command.spawns(Position, Dome, Hitbox), Command.inserts(Turned), Command.despawns(Dome))
 }, ({ queries, events, commands }) => {
   for (const cast of events.cast.all()) {
     const effect = cast.effect
     if (effect.kind === "dome") {
-      for (const entity of queries.domes.each()) if (queries.domes.data.dome.get(entity).faction === cast.faction) commands.despawn(entity)
+      for (const entity of matches(queries.domes)) if (queries.domes.read(entity, "dome").faction === cast.faction) commands.despawn(entity)
       const blow = castBlow(cast, effect)
       commands.spawnIn(RunScope, Game.Command.spawn(
         [Position, cast.from],
@@ -47,28 +49,27 @@ export const CastTidewarden = Game.System("Shooter/CastTidewarden", {
       continue
     }
     if (effect.kind !== "turn") continue
-    const { data } = queries.turnable
-    const candidates = queries.turnable.each().filter((entity) => {
-      const hurtbox = data.hurtbox.get(entity)
-      const at = data.position.get(entity)
+    const candidates = matches(queries.turnable).filter((entity) => {
+      const hurtbox = queries.turnable.read(entity, "hurtbox")
+      const at = queries.turnable.read(entity, "position")
       // Never a champion: it is the fight's own.
-      return !data.turned.has(entity) && !data.enemy.get(entity).champion && hurtbox.faction !== cast.faction && data.health.get(entity).current > 0 &&
+      return queries.turnable.read(entity, "turned") === undefined && !queries.turnable.read(entity, "enemy").champion && hurtbox.faction !== cast.faction && queries.turnable.read(entity, "health").current > 0 &&
         Ops.hypot(at.x - cast.from.x, at.y - cast.from.y) - hurtbox.radius <= effect.radius
     })
     const chosen = candidates.reduce<(typeof candidates)[number] | undefined>(
-      (best, candidate) => best === undefined || data.health.get(candidate).current > data.health.get(best).current ? candidate : best,
+      (best, candidate) => best === undefined || queries.turnable.read(candidate, "health").current > queries.turnable.read(best, "health").current ? candidate : best,
       undefined
     )
     if (chosen === undefined) continue
-    const at = data.position.get(chosen)
+    const at = queries.turnable.read(chosen, "position")
     // The lash: its blow lands first, while it is still of the other side.
-    events.damage.emit({ target: Game.Entity.handle(chosen.id, Health), faction: cast.faction, direction: normalizeOr(subtract(at, cast.from), { x: 1, y: 0 }), blow: castBlow(cast, effect) })
+    events.damage.emit({ target: Game.Entity.handle(chosen, Health), faction: cast.faction, direction: normalizeOr(subtract(at, cast.from), { x: 1, y: 0 }), blow: castBlow(cast, effect) })
     events.zap.emit({ path: [cast.from, at], heal: false, skill: cast.skill })
     const snap = castBlow(cast, { ...effect, power: effect.snap.power, knockback: effect.snap.knockback, hitStop: 0.12, heavy: true })
     commands.insert(chosen, [Turned, { faction: cast.faction, effect, remaining: effect.seconds, snap: { ...snap, charges: false, energyAction: undefined }, skill: cast.skill }])
-    data.hurtbox.update(chosen, (hurtbox) => ({ ...hurtbox, faction: cast.faction }))
+    queries.turnable.update(chosen, "hurtbox", (hurtbox) => ({ ...hurtbox, faction: cast.faction }))
     // The lash cuts off what it was winding up at her (see `UpdateAttacks`): it turns from a standstill.
-    data.disarmed.update(chosen, ({ remaining }) => ({ remaining: Math.max(remaining, 0.35) }))
+    queries.turnable.update(chosen, "disarmed", ({ remaining }) => ({ remaining: Math.max(remaining, 0.35) }))
   }
 })
 
@@ -93,39 +94,37 @@ export const UpdateDomes = Game.System("Shooter/UpdateDomes", {
   },
   resources: { tuning: Game.System.readResource(Tuning), time: Game.System.readResource(Time) },
   events: { reaction: Game.System.writeEvent(Reaction) },
-  commands: Game.System.commands(Game.System.despawns(Dome))
+  commands: Command.allow(Command.despawns(Dome))
 }, ({ queries, resources, events, commands }) => {
   const tuning = resources.tuning.get()
   const dt = resources.time.get().dt
-  const [field] = queries.field.each()
-  const { data } = queries.domes
-  const bodies = queries.bodies.data
-  for (const entity of queries.domes.each()) {
-    const dome = data.dome.get(entity)
+  const [field] = matches(queries.field)
+  for (const entity of matches(queries.domes)) {
+    const dome = queries.domes.read(entity, "dome")
     const remaining = dome.remaining - dt
     if (remaining <= 0) {
       commands.despawn(entity)
       continue
     }
-    const center = field === undefined ? data.position.get(entity) : queries.field.data.position.get(field)
-    data.position.set(entity, center)
+    const center = field === undefined ? queries.domes.read(entity, "position") : queries.field.read(field, "position")
+    queries.domes.write(entity, "position", center)
     const element = dome.effect.element
     const inside: Array<number> = []
-    for (const body of queries.bodies.each()) {
-      const hurtbox = bodies.hurtbox.get(body)
+    for (const body of matches(queries.bodies)) {
+      const hurtbox = queries.bodies.read(body, "hurtbox")
       if (hurtbox.faction === dome.faction) continue
-      const at = bodies.position.get(body)
+      const at = queries.bodies.read(body, "position")
       if (Ops.hypot(at.x - center.x, at.y - center.y) > dome.effect.radius + hurtbox.radius) continue
-      inside.push(body.id)
-      if (element === null || (bodies.invulnerable.get(body)?.remaining ?? 0) > 0) continue
+      inside.push(body)
+      if (element === null || (queries.bodies.read(body, "invulnerable")?.remaining ?? 0) > 0) continue
       // Like a pool: given to a body in none, kept on one in it, never bursting another.
-      const before = bodies.state.get(body).current
+      const before = queries.bodies.read(body, "state").current
       if (before !== null && before.id !== elements[element].state) continue
-      const afflicted = afflict(tuning, before, { id: element, atk: dome.blow.element?.atk ?? 0 }, true, bodies.affinities.get(body)[element])
-      bodies.state.set(body, { current: afflicted.state })
+      const afflicted = afflict(tuning, before, { id: element, atk: dome.blow.element?.atk ?? 0 }, true, queries.bodies.read(body, "affinities")[element])
+      queries.bodies.write(body, "state", { current: afflicted.state })
       if (afflicted.state !== null && before === null) events.reaction.emit({ at, kind: "apply", state: afflicted.state.id, faction: dome.faction })
     }
-    data.dome.set(entity, { ...dome, remaining, inside })
+    queries.domes.write(entity, "dome", { ...dome, remaining, inside })
   }
 })
 
@@ -143,24 +142,23 @@ export const UpdateTurned = Game.System("Shooter/UpdateTurned", {
   },
   resources: { time: Game.System.readResource(Time) },
   events: { damage: Game.System.writeEvent(Damage), zap: Game.System.writeEvent(Zap) },
-  commands: Game.System.commands(Game.System.removes(Turned))
+  commands: Command.allow(Command.removes(Turned))
 }, ({ queries, resources, events, commands }) => {
   const dt = resources.time.get().dt
-  const [field] = queries.field.each()
-  const { data } = queries.turned
-  for (const entity of queries.turned.each()) {
-    const turned = data.turned.get(entity)
+  const [field] = matches(queries.field)
+  for (const entity of matches(queries.turned)) {
+    const turned = queries.turned.read(entity, "turned")
     const remaining = turned.remaining - dt
     if (remaining > 0) {
-      data.turned.set(entity, { ...turned, remaining })
+      queries.turned.write(entity, "turned", { ...turned, remaining })
       continue
     }
     commands.remove(entity, Turned)
-    data.hurtbox.update(entity, (hurtbox) => ({ ...hurtbox, faction: "enemy" }))
-    const at = data.position.get(entity)
-    const from = field === undefined ? at : queries.field.data.position.get(field)
-    events.damage.emit({ target: Game.Entity.handle(entity.id, Health), faction: turned.faction, direction: normalizeOr(subtract(at, from), { x: 1, y: 0 }), blow: turned.snap })
-    data.stunned.update(entity, ({ remaining: stun }) => ({ remaining: Math.max(stun, turned.effect.snap.stun) }))
+    queries.turned.update(entity, "hurtbox", (hurtbox) => ({ ...hurtbox, faction: "enemy" }))
+    const at = queries.turned.read(entity, "position")
+    const from = field === undefined ? at : queries.field.read(field, "position")
+    events.damage.emit({ target: Game.Entity.handle(entity, Health), faction: turned.faction, direction: normalizeOr(subtract(at, from), { x: 1, y: 0 }), blow: turned.snap })
+    queries.turned.update(entity, "stunned", ({ remaining: stun }) => ({ remaining: Math.max(stun, turned.effect.snap.stun) }))
     // The snap, seen as the skill's: from the one on the field to it.
     events.zap.emit({ path: [from, at], heal: false, skill: turned.skill })
   }

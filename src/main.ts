@@ -1,5 +1,5 @@
 import { effect, signal } from "@preact/signals"
-import { FixedLoop, Result } from "@typeonce/ritmo"
+import { Debug, Events, FixedLoop, Result } from "@typeonce/ritmo"
 import { BrowserHostClock, BrowserTickSource, Keyboard, Pointer, Touch } from "@typeonce/ritmo-browser"
 
 import { keyBindings, pointerBindings, scriptedPartyTaps, touchLayout, touchNames } from "./config/input.ts"
@@ -225,7 +225,7 @@ const start = async (mount: HTMLElement) => {
   /** Takes the player from the tutorial (done or skipped) to the menu; it counts as done. */
   const leaveTutorial = () => {
     shell.finishTutorial()
-    runtime.send(UiRequest, { kind: "leave" })
+    Events.send(runtime, UiRequest, { kind: "leave" })
   }
   // Completion is saved at once; the win screen stays until the player chooses where to go.
   effect(() => {
@@ -273,7 +273,7 @@ const start = async (mount: HTMLElement) => {
       uiStore.play.value = play
       uiStore.extra.value = null
       // An audition lends its character alone, at its level (see `entryTeam`).
-      runtime.send(UiRequest, { kind: "start", team: entryTeam(tuning, selected.value, play, team), ...encounterOf(tuning, play, selected.value) })
+      Events.send(runtime, UiRequest, { kind: "start", team: entryTeam(tuning, selected.value, play, team), ...encounterOf(tuning, play, selected.value) })
     },
     enterExtra: (team, aspects, extra, relics = uiStore.account.peek().selection.relics) => {
       const account = uiStore.account.value
@@ -283,7 +283,7 @@ const start = async (mount: HTMLElement) => {
       uiStore.extra.value = extra
       // A trial: her alone, at the party's level (owned or not), on the Training Ground.
       const level = teamLevel(tuning, account, team)
-      runtime.send(UiRequest, {
+      Events.send(runtime, UiRequest, {
         kind: "start",
         // Not saved: the draft's aspects and relics, as far as the rules allow.
         team: extra.kind === "trial" ? [{ character: extra.character, level }] : teamOf(tuning, account, team, validAspects(tuning, account, team, aspects), validRelics(tuning, account, team, relics)),
@@ -301,22 +301,22 @@ const start = async (mount: HTMLElement) => {
     },
     train: (character) => change(() => shell.train(character), `${tuning.characters[character].name} leveled up`),
     ascend: (character) => change(() => shell.ascend(character), `${tuning.characters[character].name} ascended`),
-    retry: () => runtime.send(UiRequest, { kind: "retry" }),
+    retry: () => Events.send(runtime, UiRequest, { kind: "retry" }),
     menu: () => {
       // Leaving the tutorial from the in-game menu skips it.
       if (uiStore.extra.peek()?.kind === "tutorial") shell.finishTutorial()
-      runtime.send(UiRequest, { kind: "menu" })
+      Events.send(runtime, UiRequest, { kind: "menu" })
     },
     playTutorial: () => {
       playing = null
       recording = false
       uiStore.play.value = null
       uiStore.extra.value = { kind: "tutorial" }
-      runtime.send(UiRequest, { kind: "start", team: tutorialTeam(), challenge: "tutorial", enemyLevel: 1 })
+      Events.send(runtime, UiRequest, { kind: "start", team: tutorialTeam(), challenge: "tutorial", enemyLevel: 1 })
     },
     skipTutorial: () => leaveTutorial(),
-    pause: () => runtime.send(UiRequest, { kind: "pause" }),
-    resume: () => runtime.send(UiRequest, { kind: "resume" }),
+    pause: () => Events.send(runtime, UiRequest, { kind: "pause" }),
+    resume: () => Events.send(runtime, UiRequest, { kind: "resume" }),
     setMuted: (muted) => {
       sounds.setMuted(muted)
       shell.changeSettings({ muted })
@@ -414,8 +414,8 @@ const start = async (mount: HTMLElement) => {
       ...(practice === undefined ? {} : { Practice: practice })
     },
     machines: initialMachines(flow),
-    // The debug handle costs nothing until a trace listener is attached.
-    debug: { hostClock: BrowserHostClock.make(window) }
+    // For the console and the dev panel (see `__game`): a release build leaves the engine's debug code out.
+    debug: dev ? Debug.enable({ hostClock: BrowserHostClock.make(window) }) : undefined
   })
   if (!madeRuntime.ok) throw new Error(`Simulation resources are invalid: ${JSON.stringify(madeRuntime.error)}`)
   const runtime = madeRuntime.value
@@ -428,7 +428,7 @@ const start = async (mount: HTMLElement) => {
     browser.host.comfort.shake = shakeScale[comfort.shake]
     browser.host.comfort.reducedMotion = comfort.reducedMotion
     setMotion(comfort.reducedMotion)
-    runtime.send(UiRequest, { kind: "controlOptions", options: { aimAssist: comfort.aimAssist } })
+    Events.send(runtime, UiRequest, { kind: "controlOptions", options: { aimAssist: comfort.aimAssist } })
   }
   applyComfort()
   /** Applies the player's own keys: what the keyboard listens to, and the names shown in the arena. */

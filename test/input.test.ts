@@ -1,3 +1,5 @@
+import * as Inspector from "@typeonce/ritmo/Inspector"
+import { matches } from "../src/features/matches.ts"
 import { Keyboard, Pointer } from "@typeonce/ritmo-browser"
 import { describe, expect, it } from "vitest"
 
@@ -19,18 +21,18 @@ describe("input", () => {
     expectOk(sim.runtime.tick(sim.setup))
     fakeWindow.press("w", "KeyW")
     expectOk(sim.runtime.tick(sim.fixedUpdate))
-    expect(sim.runtime.inspect(PlayerState).dash.remaining).toBe(0)
+    expect(Inspector.run(sim.runtime, PlayerState).dash.remaining).toBe(0)
     fakeWindow.press("w", "KeyW")
     expectOk(sim.runtime.tick(sim.fixedUpdate))
-    expect(sim.runtime.inspect(PlayerState).dash.remaining).toBeGreaterThan(0)
+    expect(Inspector.run(sim.runtime, PlayerState).dash.remaining).toBeGreaterThan(0)
 
     const SpecialCooldown = Game.Inspector("Test/SpecialCooldown", {
       queries: { player: Game.Query({ selection: { skills: Game.Query.read(Skills) }, with: [Player] }) }
-    }, ({ queries }) => queries.player.data.skills.get(queries.player.each()[0]!).special.cooldown)
-    expect(sim.runtime.inspect(SpecialCooldown)).toBe(0)
+    }, ({ queries }) => queries.player.read(matches(queries.player)[0]!, "skills").special.cooldown)
+    expect(Inspector.run(sim.runtime, SpecialCooldown)).toBe(0)
     fakeWindow.press(" ", "Space")
     expectOk(sim.runtime.tick(sim.fixedUpdate))
-    expect(sim.runtime.inspect(SpecialCooldown)).toBeGreaterThan(0)
+    expect(Inspector.run(sim.runtime, SpecialCooldown)).toBeGreaterThan(0)
   })
 
   it("ignores the pointer until it is over the game: no aiming or camera drift toward (0, 0)", () => {
@@ -38,12 +40,12 @@ describe("input", () => {
     const untouched: PointerSource = { snapshot: () => Pointer.idle(pointerBindings) }
     const sim = createSimulation({ keyboard: Keyboard.scripted(keyBindings, []), pointer: untouched, tuning: { ...defaultTuning, waves: { ...defaultTuning.waves, enabled: false } } })
     expectOk(sim.runtime.tick(sim.setup))
-    const aimBefore = sim.runtime.inspect(PlayerState).aim
+    const aimBefore = Inspector.run(sim.runtime, PlayerState).aim
     for (let step = 0; step < 60; step++) expectOk(sim.runtime.tick(sim.fixedUpdate))
     const CameraAt = Game.Inspector("Test/Camera", { resources: { camera: Game.System.readResource(Camera) } }, ({ resources }) => resources.camera.get())
-    const camera = sim.runtime.inspect(CameraAt)
+    const camera = Inspector.run(sim.runtime, CameraAt)
     expect(Math.hypot(camera.x - center.x, camera.y - center.y)).toBeLessThan(1e-6)
-    expect(sim.runtime.inspect(PlayerState).aim).toEqual(aimBefore)
+    expect(Inspector.run(sim.runtime, PlayerState).aim).toEqual(aimBefore)
   })
 })
 
@@ -91,9 +93,9 @@ describe("camera zoom", () => {
     const AimPoint = Game.Inspector("Test/ZoomAim", { resources: { controls: Game.System.readResource(Controls), camera: Game.System.readResource(Camera) } }, ({ resources }) => ({ aim: resources.controls.get().aimPoint, camera: resources.camera.get() }))
     expectOk(sim.runtime.tick(sim.setup))
     // Controls convert the cursor with the camera as it was when the step started.
-    const { camera } = sim.runtime.inspect(AimPoint)
+    const { camera } = Inspector.run(sim.runtime, AimPoint)
     expectOk(sim.runtime.tick(sim.fixedUpdate))
-    const { aim } = sim.runtime.inspect(AimPoint)
+    const { aim } = Inspector.run(sim.runtime, AimPoint)
     const expected = toWorld(projection, { x: 100 / zoom, y: 0 })
     expect(aim.x - camera.x).toBeCloseTo(expected.x, 6)
     expect(aim.y - camera.y).toBeCloseTo(expected.y, 6)

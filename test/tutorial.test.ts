@@ -1,3 +1,6 @@
+import * as Events from "@typeonce/ritmo/Events"
+import * as Inspector from "@typeonce/ritmo/Inspector"
+import { matches } from "../src/features/matches.ts"
 import { describe, expect, it } from "vitest"
 
 import type { Touch } from "@typeonce/ritmo-browser"
@@ -21,21 +24,19 @@ const World = Game.Inspector("Test/Tutorial", {
   count: resources.tutorial.get().count,
   result: resources.result.get(),
   slow: resources.slow.get().remaining,
-  enemies: queries.enemies.each().map((entity) => {
-    const { data } = queries.enemies
-    return { kind: data.enemy.get(entity).kind, position: data.position.get(entity), immortal: data.immortal.has(entity), health: data.health.get(entity).current }
+  enemies: matches(queries.enemies).map((entity) => {
+    return { kind: queries.enemies.read(entity, "enemy").kind, position: queries.enemies.read(entity, "position"), immortal: queries.enemies.read(entity, "immortal") !== undefined, health: queries.enemies.read(entity, "health").current }
   }),
-  player: queries.player.each().map((entity) => queries.player.data.position.get(entity))[0]
+  player: matches(queries.player).map((entity) => queries.player.read(entity, "position"))[0]
 }))
 
 /** Puts the player at `at` (a test's shortcut for walking there). */
 const putAt = (at: Vec2) => Game.Schedule(Game.System("Test/PutPlayer", {
   queries: { player: Game.Query({ selection: { position: Game.Query.write(Position), previous: Game.Query.write(PrevPosition) }, with: [Player] }) }
 }, ({ queries }) => {
-  const { data } = queries.player
-  for (const entity of queries.player.each()) {
-    data.position.set(entity, at)
-    data.previous.set(entity, at)
+  for (const entity of matches(queries.player)) {
+    queries.player.write(entity, "position", at)
+    queries.player.write(entity, "previous", at)
   }
 }))
 
@@ -59,7 +60,7 @@ describe("the tutorial", () => {
         ...tap("ultimate", 400)
       ]
     })
-    const world = () => run.runtime.inspect(World)
+    const world = () => Inspector.run(run.runtime, World)
     expect(world().step).toBe(0)
     expect(world().enemies).toEqual([])
 
@@ -108,7 +109,7 @@ describe("the tutorial", () => {
     expect(run.runtime.debug.dump().machines["Shooter/Flow"]?.current._tag).toBe("Cleared")
 
     // Starting the first quest uses the normal results-to-quest path and clears the tutorial state.
-    run.runtime.send(UiRequest, { kind: "start", team: [{ character: "swordsman" }], challenge: "firstBlood", enemyLevel: 1 })
+    Events.send(run.runtime, UiRequest, { kind: "start", team: [{ character: "swordsman" }], challenge: "firstBlood", enemyLevel: 1 })
     run.step(2)
     expect(run.runtime.debug.dump().machines["Shooter/Flow"]?.current._tag).toBe("Playing")
     expect(world().result).toBeNull()
@@ -118,7 +119,7 @@ describe("the tutorial", () => {
   it("never lets the team fall, and has no waves", () => {
     const run = start({ challenge: "tutorial", waves: true })
     run.step(600)
-    expect(run.runtime.inspect(World).enemies).toEqual([])
+    expect(Inspector.run(run.runtime, World).enemies).toEqual([])
     expect(run.player()).toBeDefined()
   })
 
@@ -126,17 +127,17 @@ describe("the tutorial", () => {
     const BeginDodge = Game.Schedule(Game.System("Test/BeginTutorialDodge", { resources: { tutorial: Game.System.writeResource(Tutorial) } }, ({ resources }) => {
       resources.tutorial.set({ ...tutorialStart, step: 5 })
     }))
-    const Phase = Game.Inspector("Test/TutorialDummyPhase", { queries: { enemies: Game.Query({ selection: { phase: Game.Query.read(AttackPhase) } }) } }, ({ queries }) => queries.enemies.each().map((entity) => queries.enemies.data.phase.get(entity)._tag)[0])
+    const Phase = Game.Inspector("Test/TutorialDummyPhase", { queries: { enemies: Game.Query({ selection: { phase: Game.Query.read(AttackPhase) } }) } }, ({ queries }) => matches(queries.enemies).map((entity) => queries.enemies.read(entity, "phase")._tag)[0])
     const prepare = (run: ReturnType<typeof start>) => {
       expectOk(run.runtime.tick(BeginDodge))
       run.step(2)
-      const dummy = run.runtime.inspect(World).enemies[0]!.position
+      const dummy = Inspector.run(run.runtime, World).enemies[0]!.position
       expectOk(run.runtime.tick(putAt({ x: dummy.x - 60, y: dummy.y })))
     }
     const dry = start({ challenge: "tutorial", waves: true, toughness: true })
     prepare(dry)
     let landsAt = 2
-    while (landsAt < 300 && dry.runtime.inspect(Phase) !== "active") {
+    while (landsAt < 300 && Inspector.run(dry.runtime, Phase) !== "active") {
       dry.step()
       landsAt++
     }
@@ -145,21 +146,21 @@ describe("the tutorial", () => {
     const run = start({ challenge: "tutorial", tuning, waves: true, toughness: true, keys: doubleTap("up", landsAt - steps(0.3) - 3, { hold: true }) })
     prepare(run)
     run.step(landsAt + 3 - 2)
-    expect(run.runtime.inspect(World).step).toBe(tutorialSteps.length)
-    expect(run.runtime.inspect(World).slow).toBeGreaterThan(0)
+    expect(Inspector.run(run.runtime, World).step).toBe(tutorialSteps.length)
+    expect(Inspector.run(run.runtime, World).slow).toBeGreaterThan(0)
     const flow = () => run.runtime.debug.dump().machines["Shooter/Flow"]?.current._tag
     // Success stays on the floor through the actual slow motion, then a little longer.
-    while (run.runtime.inspect(World).slow > 0) {
+    while (Inspector.run(run.runtime, World).slow > 0) {
       expect(flow()).toBe("Playing")
-      expect(run.runtime.inspect(World).result).toBeNull()
+      expect(Inspector.run(run.runtime, World).result).toBeNull()
       run.step()
     }
     run.step(steps(tutorialSuccessSeconds / 2))
     expect(flow()).toBe("Playing")
-    expect(run.runtime.inspect(World).result).toBeNull()
+    expect(Inspector.run(run.runtime, World).result).toBeNull()
     run.step(steps(tutorialSuccessSeconds / 2) + 2)
     expect(flow()).toBe("Cleared")
-    expect(run.runtime.inspect(World).result).toMatchObject({ cleared: true, challenge: "tutorial" })
+    expect(Inspector.run(run.runtime, World).result).toMatchObject({ cleared: true, challenge: "tutorial" })
   })
 
   it("leaves without results, then replays from the first step", () => {
@@ -168,15 +169,15 @@ describe("the tutorial", () => {
     if (move.kind !== "move") throw new Error("the tutorial starts by moving")
     expectOk(run.runtime.tick(putAt(tutorialSpot(defaultTuning, move.to))))
     run.step(2)
-    expect(run.runtime.inspect(World).step).toBe(1)
-    run.runtime.send(UiRequest, { kind: "leave" })
+    expect(Inspector.run(run.runtime, World).step).toBe(1)
+    Events.send(run.runtime, UiRequest, { kind: "leave" })
     run.step(2)
     expect(run.runtime.debug.dump().machines["Shooter/Flow"]?.current._tag).toBe("Menu")
-    expect(run.runtime.inspect(World).result).toBeNull()
+    expect(Inspector.run(run.runtime, World).result).toBeNull()
 
-    run.runtime.send(UiRequest, { kind: "start", team: [{ character: "swordsman" }], challenge: "tutorial", enemyLevel: 1 })
+    Events.send(run.runtime, UiRequest, { kind: "start", team: [{ character: "swordsman" }], challenge: "tutorial", enemyLevel: 1 })
     run.step(2)
-    expect(run.runtime.inspect(World)).toMatchObject({ step: 0, count: 0, enemies: [], result: null })
+    expect(Inspector.run(run.runtime, World)).toMatchObject({ step: 0, count: 0, enemies: [], result: null })
     expect(run.player()).toBeDefined()
   })
 })

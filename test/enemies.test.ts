@@ -1,3 +1,7 @@
+import * as Command from "@typeonce/ritmo/Command"
+import * as Events from "@typeonce/ritmo/Events"
+import * as Inspector from "@typeonce/ritmo/Inspector"
+import { matches } from "../src/features/matches.ts"
 import { describe, expect, it } from "vitest"
 import type { Vec2 } from "@typeonce/ritmo-math/Vec2"
 
@@ -31,18 +35,17 @@ const World = Game.Inspector("Test/Enemies", {
   },
   resources: { waves: Game.System.readResource(Waves), stats: Game.System.readResource(Stats) }
 }, ({ queries, resources }) => {
-  const [player] = queries.player.each()
+  const [player] = matches(queries.player)
   return {
     player: player === undefined ? undefined : {
-      position: queries.player.data.position.get(player),
-      health: queries.player.data.health.get(player).current,
-      invulnerable: queries.player.data.invulnerable.get(player).remaining
+      position: queries.player.read(player, "position"),
+      health: queries.player.read(player, "health").current,
+      invulnerable: queries.player.read(player, "invulnerable").remaining
     },
-    enemies: queries.enemies.each().map((entity) => {
-      const { data } = queries.enemies
-      return { kind: data.enemy.get(entity).kind, position: data.position.get(entity), attacker: { ...data.attacker.get(entity), phase: data.phase.get(entity)._tag } }
+    enemies: matches(queries.enemies).map((entity) => {
+      return { kind: queries.enemies.read(entity, "enemy").kind, position: queries.enemies.read(entity, "position"), attacker: { ...queries.enemies.read(entity, "attacker"), phase: queries.enemies.read(entity, "phase")._tag } }
     }),
-    pending: queries.pending.each().map((entity) => queries.pending.data.pending.get(entity)),
+    pending: matches(queries.pending).map((entity) => queries.pending.read(entity, "pending")),
     waves: resources.waves.get(),
     stats: resources.stats.get()
   }
@@ -53,14 +56,14 @@ const duel = (kind: EnemyKind, offset: Vec2, options: StartOptions = {}) => {
   const base = plainEnemies(options.tuning ?? defaultTuning)
   const tuning: Tuning = { ...base, enemies: { ...base.enemies } }
   const run = start({ ...options, tuning })
-  const Clear = Game.System("Test/Clear", { queries: { enemies: Game.Query({ selection: { enemy: Game.Query.read(Enemy) } }) }, commands: Game.System.commands(Game.System.despawns(Enemy)) }, ({ queries, commands }) => {
-    for (const entity of queries.enemies.each()) commands.despawn(entity)
+  const Clear = Game.System("Test/Clear", { queries: { enemies: Game.Query({ selection: { enemy: Game.Query.read(Enemy) } }) }, commands: Command.allow(Command.despawns(Enemy)) }, ({ queries, commands }) => {
+    for (const entity of matches(queries.enemies)) commands.despawn(entity)
   })
-  const Spawn = Game.System("Test/Spawn", { commands: Game.System.commands(Game.System.spawns(Enemy, ...EnemyOptionalParts)) }, ({ commands }) => {
+  const Spawn = Game.System("Test/Spawn", { commands: Command.allow(Command.spawns(Enemy, ...EnemyOptionalParts)) }, ({ commands }) => {
     commands.spawnIn(RunScope, makeEnemy(tuning, kind, { x: center.x + offset.x, y: center.y + offset.y }))
   })
   expectOk(run.runtime.tick(Game.Schedule(Clear, Game.Schedule.applyDeferred(), Spawn, Game.Schedule.applyDeferred())))
-  return { ...run, world: () => run.runtime.inspect(World) }
+  return { ...run, world: () => Inspector.run(run.runtime, World) }
 }
 
 /** Steps until `predicate` holds; returns how many steps it took. */
@@ -104,7 +107,7 @@ describe("telegraphed attacks", () => {
     // Past its aim lock, a gust throws the chaser away from her (world +x).
     run.step(Math.ceil((swipe.windup - swipe.aimLock) / engine.step.dt) + 1)
     const Push = Game.System("Test/Push", { queries: { enemies: Game.Query({ selection: { knockback: Game.Query.write(Knockback) }, with: [Enemy] }) } }, ({ queries }) => {
-      for (const entity of queries.enemies.each()) queries.enemies.data.knockback.set(entity, { x: 1500, y: 0 })
+      for (const entity of matches(queries.enemies)) queries.enemies.write(entity, "knockback", { x: 1500, y: 0 })
     })
     expectOk(run.runtime.tick(Game.Schedule(Push)))
     run.step(Math.ceil(swipe.windup / engine.step.dt) + Math.ceil(swipe.active / engine.step.dt) + 4)
@@ -157,7 +160,7 @@ describe("enemy stats", () => {
   it("walk at the speed in their stats, so what changes stats changes it", () => {
     const run = duel("chaser", { x: 400, y: 0 })
     const Slow = Game.System("Test/Slow", { queries: { enemies: Game.Query({ selection: { stats: Game.Query.write(CombatStats) }, with: [Enemy] }) } }, ({ queries }) => {
-      for (const entity of queries.enemies.each()) queries.enemies.data.stats.update(entity, (stats) => ({ ...stats, speed: stats.speed / 2 }))
+      for (const entity of matches(queries.enemies)) queries.enemies.update(entity, "stats", (stats) => ({ ...stats, speed: stats.speed / 2 }))
     })
     expectOk(run.runtime.tick(Game.Schedule(Slow)))
     run.step(40)
@@ -190,11 +193,11 @@ describe("enemy levels", () => {
   it("spawn every enemy of a run at the level the arena was entered with", () => {
     const Enemies = Game.Inspector("Test/EnemyStats", {
       queries: { enemies: Game.Query({ selection: { stats: Game.Query.read(CombatStats), kind: Game.Query.read(Enemy) } }) }
-    }, ({ queries }) => queries.enemies.each().map((entity) => ({ kind: queries.enemies.data.kind.get(entity).kind, stats: queries.enemies.data.stats.get(entity) })))
+    }, ({ queries }) => matches(queries.enemies).map((entity) => ({ kind: queries.enemies.read(entity, "kind").kind, stats: queries.enemies.read(entity, "stats") })))
     const run = start({ flow: "Menu", waves: true })
-    run.runtime.send(UiRequest, { kind: "start", team: [{ character: "swordsman" }], challenge: "swarm", enemyLevel: 12 })
+    Events.send(run.runtime, UiRequest, { kind: "start", team: [{ character: "swordsman" }], challenge: "swarm", enemyLevel: 12 })
     run.step(240)
-    const spawned = run.runtime.inspect(Enemies)
+    const spawned = Inspector.run(run.runtime, Enemies)
     expect(spawned.length).toBeGreaterThan(0)
     for (const enemy of spawned) expect(enemy.stats).toEqual(enemyStats(plainEnemies(defaultTuning), enemy.kind, 12))
   })
@@ -206,16 +209,16 @@ describe("game over and restart", () => {
     const restartAt = 400
     const run = duel("chaser", { x: 150, y: 0 }, { tuning, keys: [{ frame: restartAt, press: ["restart"], release: ["restart"] }] })
     stepUntil(run, () => run.world().player === undefined)
-    expect(run.runtime.inspect(ReadFlow)).toBe("GameOver")
+    expect(Inspector.run(run.runtime, ReadFlow)).toBe("GameOver")
     const Result = Game.Inspector("Test/Result", { resources: { result: Game.System.readResource(RunResult) } }, ({ resources }) => resources.result.get())
-    expect(run.runtime.inspect(Result)).toMatchObject({ cleared: false })
+    expect(Inspector.run(run.runtime, Result)).toMatchObject({ cleared: false })
 
     const frozen = run.world().enemies
     run.step(30)
     expect(run.world().enemies).toEqual(frozen)
 
     stepUntil(run, () => run.world().player !== undefined)
-    expect(run.runtime.inspect(ReadFlow)).toBe("Playing")
+    expect(Inspector.run(run.runtime, ReadFlow)).toBe("Playing")
     const fresh = run.world()
     expect(fresh.player!.health).toBe(tuning.characters.swordsman.stats.hp)
     expect(fresh.player!.position).toEqual(center)
@@ -228,7 +231,7 @@ describe("game over and restart", () => {
 describe("waves", () => {
   const firstWave = () => {
     const run = start({ waves: true })
-    const world = () => run.runtime.inspect(World)
+    const world = () => Inspector.run(run.runtime, World)
     stepUntil(run, () => world().waves.phase === "fighting")
     stepUntil(run, () => world().pending.length === 0)
     return { run, world }
@@ -250,8 +253,8 @@ describe("waves", () => {
 
   it("starts the next wave after the current one is cleared", () => {
     const { run, world } = firstWave()
-    const Clear = Game.System("Test/ClearWave", { queries: { enemies: Game.Query({ selection: { enemy: Game.Query.read(Enemy) } }) }, commands: Game.System.commands(Game.System.despawns(Enemy)) }, ({ queries, commands }) => {
-      for (const entity of queries.enemies.each()) commands.despawn(entity)
+    const Clear = Game.System("Test/ClearWave", { queries: { enemies: Game.Query({ selection: { enemy: Game.Query.read(Enemy) } }) }, commands: Command.allow(Command.despawns(Enemy)) }, ({ queries, commands }) => {
+      for (const entity of matches(queries.enemies)) commands.despawn(entity)
     })
     expectOk(run.runtime.tick(Game.Schedule(Clear, Game.Schedule.applyDeferred())))
     stepUntil(run, () => world().waves.number === 2)

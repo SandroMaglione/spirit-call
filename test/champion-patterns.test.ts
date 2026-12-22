@@ -3,6 +3,9 @@
  * what the player is doing, phases by health that open with a roar, and the
  * shockwave, a ring running out along the floor.
  */
+import * as Command from "@typeonce/ritmo/Command"
+import * as Inspector from "@typeonce/ritmo/Inspector"
+import { matches } from "../src/features/matches.ts"
 import { describe, expect, it } from "vitest"
 import type { Vec2 } from "@typeonce/ritmo-math/Vec2"
 
@@ -36,12 +39,12 @@ const Field = Game.Inspector("Test/ChampionPatterns", {
   },
   events: { roused: Game.System.readEvent(Roused) }
 }, ({ queries, events }) => ({
-  champion: queries.champion.each().map((entity) => ({
-    ...queries.champion.data.attacker.get(entity), cycle: queries.champion.data.phase.get(entity)._tag, rampage: queries.champion.data.rampage.get(entity), health: queries.champion.data.health.get(entity), stunned: queries.champion.data.stunned.get(entity).remaining
+  champion: matches(queries.champion).map((entity) => ({
+    ...queries.champion.read(entity, "attacker"), cycle: queries.champion.read(entity, "phase")._tag, rampage: queries.champion.read(entity, "rampage"), health: queries.champion.read(entity, "health"), stunned: queries.champion.read(entity, "stunned").remaining
   }))[0],
-  player: queries.player.each().map((entity) => queries.player.data.position.get(entity))[0],
-  hurt: queries.player.each().map((entity) => queries.player.data.health.get(entity))[0],
-  rings: queries.rings.each().map((entity) => queries.rings.data.hitbox.get(entity)).filter((hitbox) => hitbox.area.kind === "ring"),
+  player: matches(queries.player).map((entity) => queries.player.read(entity, "position"))[0],
+  hurt: matches(queries.player).map((entity) => queries.player.read(entity, "health"))[0],
+  rings: matches(queries.rings).map((entity) => queries.rings.read(entity, "hitbox")).filter((hitbox) => hitbox.area.kind === "ring"),
   roused: events.roused.all()
 }))
 
@@ -49,22 +52,22 @@ const Field = Game.Inspector("Test/ChampionPatterns", {
 const duel = (offset: Vec2, options: { readonly health?: number; readonly tuning?: Tuning; readonly keys?: StartOptions["keys"]; readonly pointer?: StartOptions["pointer"] } = {}) => {
   const tuning = options.tuning ?? sturdy
   const run = start({ tuning, ...(options.keys === undefined ? {} : { keys: options.keys }), ...(options.pointer === undefined ? {} : { pointer: options.pointer }) })
-  const at = run.runtime.inspect(Field).player!
-  const Spawn = Game.System("Test/SpawnKing", { commands: Game.System.commands(Game.System.spawns(Enemy, ...EnemyOptionalParts)) }, ({ commands }) => {
+  const at = Inspector.run(run.runtime, Field).player!
+  const Spawn = Game.System("Test/SpawnKing", { commands: Command.allow(Command.spawns(Enemy, ...EnemyOptionalParts)) }, ({ commands }) => {
     commands.spawnIn(RunScope, makeEnemy(tuning, "brute", { x: at.x + offset.x, y: at.y + offset.y }, 1, 20, "fire", true))
   })
   const Wound = Game.System("Test/Wound", { queries: { enemies: Game.Query({ selection: { health: Game.Query.write(Health) }, with: [Enemy] }) } }, ({ queries }) => {
-    for (const entity of queries.enemies.each()) queries.enemies.data.health.update(entity, (health) => ({ ...health, current: health.max * (options.health ?? 1) }))
+    for (const entity of matches(queries.enemies)) queries.enemies.update(entity, "health", (health) => ({ ...health, current: health.max * (options.health ?? 1) }))
   })
   expectOk(run.runtime.tick(Game.Schedule(ClearEnemies, Game.Schedule.applyDeferred(), Spawn, Game.Schedule.applyDeferred(), Wound)))
   /** Every attack it starts over `seconds` (by id), and whether it roared. */
   const watch = (seconds: number) => {
     const started: Array<string> = []
     const roused: Array<number> = []
-    let previous = run.runtime.inspect(Field).champion
+    let previous = Inspector.run(run.runtime, Field).champion
     for (let step = 0; step < steps(seconds); step++) {
       run.step()
-      const now = run.runtime.inspect(Field)
+      const now = Inspector.run(run.runtime, Field)
       roused.push(...now.roused.map((event) => event.phase))
       const champion = now.champion
       if (champion !== undefined && champion.cycle === "windup" && (previous?.cycle !== "windup" || previous.attack !== champion.attack)) {
@@ -74,7 +77,7 @@ const duel = (offset: Vec2, options: { readonly health?: number; readonly tuning
     }
     return { started, roused }
   }
-  return { ...run, watch, field: () => run.runtime.inspect(Field) }
+  return { ...run, watch, field: () => Inspector.run(run.runtime, Field) }
 }
 
 describe("champion movesets", () => {
@@ -105,9 +108,9 @@ describe("champion movesets", () => {
   it("charge at a player running away from them", () => {
     // Which way "right" takes her, then the champion behind her as she runs on.
     const probe = start({ tuning: sturdy, keys: [{ frame: 0, press: ["right"] }] })
-    const from = probe.runtime.inspect(Field).player!
+    const from = Inspector.run(probe.runtime, Field).player!
     probe.step(10)
-    const to = probe.runtime.inspect(Field).player!
+    const to = Inspector.run(probe.runtime, Field).player!
     const length = Math.hypot(to.x - from.x, to.y - from.y)
     const behind = { x: -((to.x - from.x) / length) * 300, y: -((to.y - from.y) / length) * 300 }
     const run = duel(behind, { keys: [{ frame: 0, press: ["right"] }] })
@@ -170,7 +173,7 @@ describe("champion movesets", () => {
   it("shake a break off sooner than anything else (a champion with its own moveset)", () => {
     const run = duel({ x: 200, y: 0 })
     const Break = Game.System("Test/Break", { queries: { enemies: Game.Query({ selection: { poise: Game.Query.write(Poise) }, with: [Enemy] }) } }, ({ queries }) => {
-      for (const entity of queries.enemies.each()) queries.enemies.data.poise.update(entity, (poise) => ({ ...poise, current: 1e9 }))
+      for (const entity of matches(queries.enemies)) queries.enemies.update(entity, "poise", (poise) => ({ ...poise, current: 1e9 }))
     })
     expectOk(run.runtime.tick(Game.Schedule(Break)))
     run.step(2)
@@ -181,18 +184,18 @@ describe("champion movesets", () => {
   it("call for help when the fight has worn their support down, and not while it stands", () => {
     const supported = tuningWith({ ...sturdy, champions: { alone: 2 } })
     const Count = Game.Inspector("Test/Count", { queries: { enemies: Game.Query({ selection: { enemy: Game.Query.read(Enemy) } }), pending: Game.Query({ selection: { pending: Game.Query.read(PendingSpawn) } }) } }, ({ queries }) => ({
-      enemies: queries.enemies.each().map((entity) => queries.enemies.data.enemy.get(entity)),
-      pending: queries.pending.each().map((entity) => queries.pending.data.pending.get(entity).kind)
+      enemies: matches(queries.enemies).map((entity) => queries.enemies.read(entity, "enemy")),
+      pending: matches(queries.pending).map((entity) => queries.pending.read(entity, "pending").kind)
     }))
     // Alone: its first move is the call, and its support comes in around it.
     const alone = duel({ x: 200, y: 0 }, { tuning: supported })
     expect(alone.watch(0.5).started[0]).toBe("callForHelp")
     alone.step(steps(1.2))
-    const called = alone.runtime.inspect(Count)
+    const called = Inspector.run(alone.runtime, Count)
     expect([...called.pending, ...called.enemies.filter((enemy) => !enemy.champion).map((enemy) => enemy.kind)].sort()).toEqual(["chaser", "shooter"])
     // With its support standing, it never calls.
     const backed = duel({ x: 200, y: 0 }, { tuning: supported })
-    const Back = Game.System("Test/Back", { commands: Game.System.commands(Game.System.spawns(Enemy, ...EnemyOptionalParts)) }, ({ commands }) => {
+    const Back = Game.System("Test/Back", { commands: Command.allow(Command.spawns(Enemy, ...EnemyOptionalParts)) }, ({ commands }) => {
       for (const offset of [{ x: 400, y: 300 }, { x: 400, y: -300 }]) commands.spawnIn(RunScope, makeEnemy(supported, "sniper", { x: center.x + offset.x, y: center.y + offset.y }, 1, 20))
     })
     expectOk(backed.runtime.tick(Game.Schedule(Back, Game.Schedule.applyDeferred())))
@@ -216,7 +219,7 @@ describe("champion movesets", () => {
     let seen = run.watch(3).started
     expect(seen).not.toContain("shove")
     const Press = Game.System("Test/Press", { queries: { rampages: Game.Query({ selection: { rampage: Game.Query.write(Rampage) } }) } }, ({ queries }) => {
-      for (const entity of queries.rampages.each()) queries.rampages.data.rampage.update(entity, (rampage) => ({ ...rampage, pressure: 100 }))
+      for (const entity of matches(queries.rampages)) queries.rampages.update(entity, "rampage", (rampage) => ({ ...rampage, pressure: 100 }))
     })
     expectOk(run.runtime.tick(Game.Schedule(Press)))
     seen = run.watch(3).started
@@ -239,14 +242,14 @@ describe("champion movesets", () => {
   })
 
   it("leave the floor burning where its later slams land", () => {
-    const Pools = Game.Inspector("Test/Pools", { queries: { pools: Game.Query({ selection: { ground: Game.Query.read(Ground) } }) } }, ({ queries }) => queries.pools.each().map((entity) => queries.pools.data.ground.get(entity)))
+    const Pools = Game.Inspector("Test/Pools", { queries: { pools: Game.Query({ selection: { ground: Game.Query.read(Ground) } }) } }, ({ queries }) => matches(queries.pools).map((entity) => queries.pools.read(entity, "ground")))
     const crush = king.attacks[index("crush")]!
     const tuning = tuningWith({ ...sturdy, champions: { movesets: { brute: { health: 1, phases: [], attacks: [{ ...crush, phase: 0, followUp: null }] } } } })
     const run = duel({ x: 200, y: 0 }, { tuning })
     let fire = 0
     for (let step = 0; step < steps(3) && fire === 0; step++) {
       run.step()
-      fire = run.runtime.inspect(Pools).filter((pool) => pool.element === "fire" && pool.timer !== null).length
+      fire = Inspector.run(run.runtime, Pools).filter((pool) => pool.element === "fire" && pool.timer !== null).length
     }
     expect(fire).toBeGreaterThan(0)
   })
