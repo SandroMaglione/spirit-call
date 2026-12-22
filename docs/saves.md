@@ -18,8 +18,8 @@ runs every change through the account's rules
 - `src/account/account-store.ts`: **one account's store** (`AccountStore`):
   loads its save (or starts a new account) and saves the account whole, one
   save at a time, in order.
-- `src/account/settings.ts`: **the device's settings** (sound), saved the
-  same way.
+- `src/account/settings.ts`: **the device's settings** (sound,
+  comfort, and the keyboard's keys), saved the same way.
 - `src/account/stored.ts`: **every shape a save ever had**, as Schemas, and
   the migrations between them.
 - `src/account/convert.ts`: between the account as stored (`AccountRecord`,

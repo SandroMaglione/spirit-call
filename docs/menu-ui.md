@@ -75,7 +75,7 @@ there, with a comment saying when to use it.
 | Piece | File | Use it for |
 | --- | --- | --- |
 | `Screen` | `kit/shell.tsx` | A screen's root. |
-| `TopBar` | `kit/shell.tsx` | Where you are, and close. Its children sit in the middle (`TopTabs`, a roster); `end` holds the currencies the screen spends. |
+| `TopBar` | `kit/shell.tsx` | Where you are, and close. Its children sit in the middle (`TopTabs`, a roster); `end` holds the currencies the screen spends (or a small dark pill that acts on the whole screen: Settings' Default keys). |
 | `TopTabs` | `kit/shell.tsx` | A few views of the same screen (Main, Side, Hardcore). |
 | `SideTabs` | `kit/shell.tsx` | A screen's sections down the left; with no `current`, a list of places to go (the home, the pause menu). |
 | `Actions` | `kit/shell.tsx` | The bottom right corner: the main action last. |
@@ -83,6 +83,7 @@ there, with a comment saying when to use it.
 | `Pill` | `kit/controls.tsx` | An action with a name. Cream: the main one. Dark: the others. One cream pill per screen. |
 | `RoundButton` | `kit/controls.tsx` | An action an icon says alone (close, home, retry). |
 | `Toggle`, `Slider` | `kit/controls.tsx` | On or off; an amount. |
+| `KeyCap` | `kit/controls.tsx` | A key of the keyboard, to change: cream while it waits for the new one. |
 | `Badge` | `kit/controls.tsx` | Something to do there. |
 | `Card`, `Cards` | `kit/Card.tsx` | One of a set: art over a cream foot. `mark` for picked or a place in the party, `selected` for the one looked at, `locked`, `fresh` for just earned. |
 | `CardRow` | `kit/Card.tsx` | Cards on one line that can outgrow it (the results' rewards): centered while they fit, else scrolling sideways, snapping to a card, faded at an edge with more beyond. |
@@ -173,6 +174,13 @@ is left, and keep text off it.
   one's first quest directly, with the saved party, or go to Home. Skip
   leaves for the menu; Settings' Controls tab can replay it. It pays
   and records nothing. Switching and elemental bursts are left for later.
+- **Keys are changed where they are shown**: on a keyboard, Settings'
+  Controls tab shows each action's key as a cap. A press makes it wait,
+  and the next key takes its place (Esc, or a press elsewhere, leaves it
+  as it was). A key already in use swaps, so no action is left without
+  one. Esc, Enter, Tab, Ctrl, Alt, and Cmd cannot be chosen; the arrows, R,
+  and M do what they always did unless an action is put on them. The rules
+  are `src/config/keys.ts`; the HUD and the tutorial name the player's keys.
 - **Party edits are kept as they are made.** The menu
   saves it immediately when a character is changed, swapped, added, or
   removed, and when an aspect or relic is equipped. The current party and

@@ -3,6 +3,7 @@ import { FixedLoop, Result } from "@typeonce/ritmo"
 import { BrowserHostClock, BrowserTickSource, Keyboard, Pointer, Touch } from "@typeonce/ritmo-browser"
 
 import { keyBindings, pointerBindings, scriptedPartyTaps, touchLayout, touchNames } from "./config/input.ts"
+import { bindingsOf, keyTaken } from "./config/keys.ts"
 import { defaultTuning, engine } from "./config/tuning.ts"
 import { makeStress, parseStress, stressTuning } from "./dev/stress.ts"
 import { makePerfScene, parsePerf } from "./dev/perf-scene.ts"
@@ -190,8 +191,8 @@ const start = async (mount: HTMLElement) => {
   // first fight); a key or a mouse button switches to the keyboard's, and a touch back.
   const touchScreen = inApp || window.matchMedia("(pointer: coarse)").matches || new URLSearchParams(window.location.search).has("touch")
   const device = touchScreen && perfScene === undefined ? "touch" : "desktop"
-  const { muted, volume, ...comfort } = shell.settings
-  const uiStore = createUiStore({ tuning, team, challenge, flow, account, accountName: picked.name, notices: shell.notes, sound: { muted, volume }, comfort, device })
+  const { muted, volume, keys, ...comfort } = shell.settings
+  const uiStore = createUiStore({ tuning, team, challenge, flow, account, accountName: picked.name, notices: shell.notes, sound: { muted, volume }, comfort, keys, device })
   if (partyTest) uiStore.menuScreens.value = [{ kind: "home" }, { kind: "team" }]
   setMotion(comfort.reducedMotion)
   if (tutorialFirst) uiStore.extra.value = { kind: "tutorial" }
@@ -333,6 +334,11 @@ const start = async (mount: HTMLElement) => {
       shell.changeSettings(change)
       applyComfort()
     },
+    setKeys: (keys) => {
+      uiStore.keys.value = keys
+      shell.changeSettings({ keys })
+      applyKeys()
+    },
     // Only an explicit switch opens the picker; wait for pending progress before reloading.
     switchAccount: () => {
       const url = new URL(window.location.href)
@@ -367,12 +373,12 @@ const start = async (mount: HTMLElement) => {
     if (uiStore.paused.value || uiStore.flow.value !== "Playing") input.cancel()
   })
   const clock: RenderClockValue = { alpha: 0, frameSeconds: 0 }
-  // The HUD's menu button opens the in-game menu (as Esc does); M mutes anywhere.
+  // The HUD's menu button opens the in-game menu (as Esc does); M mutes anywhere, unless the player put an action on it.
   const menuButton = browser.host.hud.menu
   menuButton.addEventListener("pointerdown", (event) => event.stopPropagation())
   menuButton.addEventListener("click", uiActions.pause)
   window.addEventListener("keydown", (event) => {
-    if (event.code === "KeyM" && !typingIn(event.target)) uiActions.setMuted(!sounds.muted())
+    if (event.code === "KeyM" && !keyTaken(uiStore.keys.peek(), "KeyM") && !typingIn(event.target)) uiActions.setMuted(!sounds.muted())
   })
   // Leaving the game (another app, a call, another tab or window) pauses the run; only a run going on pauses.
   document.addEventListener("visibilitychange", () => {
@@ -423,6 +429,13 @@ const start = async (mount: HTMLElement) => {
     runtime.send(UiRequest, { kind: "controlOptions", options: { aimAssist: comfort.aimAssist } })
   }
   applyComfort()
+  /** Applies the player's own keys: what the keyboard listens to, and the names shown in the arena. */
+  function applyKeys() {
+    const keys = uiStore.keys.peek()
+    keyboard.rebind(bindingsOf(keys))
+    browser.host.keys = keys
+  }
+  applyKeys()
   mountUi(mount, uiStore, uiActions, crash)
   loaded()
   mount.addEventListener("click", (event) => {

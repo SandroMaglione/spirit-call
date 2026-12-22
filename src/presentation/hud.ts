@@ -7,7 +7,9 @@
  * energy). Colors follow the element of
  * the character on the field (`data-element`).
  */
-import { actionButtons, drawnShare, partyLayout, stickRest, touchLayout } from "../config/input.ts"
+import { actionButtons, drawnShare, partyLayout, stickRest, teamKeys, touchLayout } from "../config/input.ts"
+import { moveNames } from "../config/keys.ts"
+import type { KeyChoices } from "../config/keys.ts"
 import { bySlot, skillSlots } from "../content/skills.ts"
 import type { Tuning as TuningValue } from "../config/tuning.ts"
 import type { SkillSpec } from "../content/skills.ts"
@@ -186,7 +188,7 @@ export const SyncTeam = Game.System("Shooter/SyncTeam", {
     if (element === null) delete refs.root.dataset["element"]
     else if (refs.root.dataset["element"] !== element) refs.root.dataset["element"] = element
     if (refs.portrait.dataset["portrait"] !== character) refs.portrait.dataset["portrait"] = character
-    setText(refs.face.querySelector("kbd"), String(slot + 1))
+    setText(refs.face.querySelector("kbd"), services.host.keys[teamKeys[slot]!].name)
     const initial = tuning.characters[character].name.charAt(0)
     if (refs.face.dataset["initial"] !== initial) refs.face.dataset["initial"] = initial
     setText(refs.name, tuning.characters[character].name)
@@ -253,6 +255,10 @@ const showWaves = (marks: HTMLElement, total: number, waves: WavesValue): void =
 const recharge = (attack: { readonly cooldown: number; readonly recovery: number }): number =>
   attack.recovery <= 0 ? 0 : attack.cooldown / attack.recovery
 
+/** Every key of a run, in a line. */
+const keyHint = (keys: KeyChoices): string =>
+  `${moveNames(keys)} move · double-tap dash · Click attack · ${keys.special.name} special · ${keys.ultimate.name} ultimate · ${teamKeys.map((key) => keys[key].name).join(" ")} switch · Esc menu`
+
 export const SyncHud = Game.System("Shooter/SyncHud", {
   queries: {
     player: Game.Query({
@@ -295,6 +301,7 @@ export const SyncHud = Game.System("Shooter/SyncHud", {
   stats.sinceHud += services.clock.frameSeconds
   if (stats.sinceHud < 0.1) return
   stats.sinceHud = 0
+  setText(hud.hint, keyHint(services.host.keys))
   const player = queries.player.singleOptional()
   const field = player.ok ? player.value : undefined
   const { data } = queries.player
@@ -303,6 +310,7 @@ export const SyncHud = Game.System("Shooter/SyncHud", {
     const slots = skillStatus(tuning, data.skills.get(field), data.energy.get(field).current)
     for (const slot of skillSlots) {
       const refs = hud.skills[slot]
+      setText(refs.root.querySelector("kbd"), services.host.keys[slot].name)
       setText(refs.root.querySelector("span"), slots[slot].spec.name)
       setStyle(refs.cooldown, "height", `${100 * slots[slot].recharge}%`)
       refs.root.classList.toggle("is-ready", slots[slot].recharge <= 0)

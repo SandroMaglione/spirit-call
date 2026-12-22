@@ -12,6 +12,9 @@ import type { Pointer, Touch } from "@typeonce/ritmo-browser"
  * Movement and actions bind by physical key (`Keyboard.code`), so they stay
  * under the hand on any layout (WASD is ZQSD on AZERTY) and modifiers held
  * meanwhile (Shift for the ultimate) cannot change what matches.
+ *
+ * These are the defaults: the player can put most actions on other keys
+ * (see `keys.ts`).
  */
 export const keyBindings = {
   up: [Keyboard.code("KeyW"), "ArrowUp"],

@@ -12,6 +12,7 @@ import { Descriptor } from "@typeonce/ritmo"
 import type { Account, Earned, Play, TeamAspects, TeamRelics } from "../account/account.ts"
 import type { CosmeticId, CosmeticKind } from "../content/cosmetics.ts"
 import type { ElementId } from "../content/elements.ts"
+import type { KeyChoices } from "../config/keys.ts"
 import type { Tuning } from "../config/tuning.ts"
 import type { ChallengeId } from "../content/challenges.ts"
 import type { CharacterId } from "../content/characters.ts"
@@ -75,6 +76,8 @@ export interface UiStore {
   readonly sound: Signal<Sound>
   /** This device's comfort settings. */
   readonly comfort: Signal<Comfort>
+  /** The player's own keys, on a keyboard. */
+  readonly keys: Signal<KeyChoices>
   /** Whether the tutorial being played has had its last step done. */
   readonly tutorialDone: Signal<boolean>
   /** The Extra being played, or last played; `null` for a quest or tier (or a dev quick start). */
@@ -110,6 +113,7 @@ export const createUiStore = (initial: {
   readonly notices: ReadonlyArray<string>
   readonly sound: Sound
   readonly comfort: Comfort
+  readonly keys: KeyChoices
   /** What the controls start as. */
   readonly device: "desktop" | "touch"
 }): UiStore => ({
@@ -136,6 +140,7 @@ export const createUiStore = (initial: {
   notices: signal(initial.notices),
   sound: signal(initial.sound),
   comfort: signal(initial.comfort),
+  keys: signal(initial.keys),
   tutorialDone: signal(false),
   extra: signal(null),
   practicePicks: signal({ kinds: [], elites: false }),
@@ -189,6 +194,8 @@ export interface UiActions {
   readonly skipTutorial: () => void
   /** Changes this device's comfort settings (saved, and applied at once). */
   readonly setComfort: (change: Partial<Comfort>) => void
+  /** Changes the player's own keys (saved on this device, and applied at once). */
+  readonly setKeys: (keys: KeyChoices) => void
   /** Leave this account for the list of this device's accounts (what it did is already saved). */
   readonly switchAccount: () => void
   /** Closes the game (Android's back button on the home screen, once confirmed); `null` where the game cannot close itself. */

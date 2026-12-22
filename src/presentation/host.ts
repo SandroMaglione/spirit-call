@@ -3,6 +3,7 @@ import { DirectionalLight, Group, HemisphereLight, OrthographicCamera, Scene, We
 import type { Box2 } from "@typeonce/ritmo-math/Box2"
 
 import { actionButtons, teamSlots } from "../config/input.ts"
+import { defaultKeys } from "../config/keys.ts"
 import type { ActionButton, PartyTaps } from "../config/input.ts"
 import { projection, view } from "../config/view.ts"
 import { toScreen, toScreenAt, worldHeight } from "../math/iso.ts"
@@ -44,14 +45,14 @@ const createHud = (): { readonly root: HTMLElement; readonly refs: HudRefs } => 
       <div class="hud__health"><div class="hud__health-fill" data-health></div><span class="hud__health-text" data-health-text></span></div>
     </div>
     <div class="team" data-team>
-      ${teamSlots.map((slot) => `<div class="team__member" data-member="${slot}" hidden><div class="team__face" data-face><span class="team__portrait" data-member-portrait></span><b class="team__wait"></b><kbd>${slot + 1}</kbd><i data-member-state></i></div><div class="team__info"><span data-member-name></span><b class="team__hp"><i data-member-hp></i></b></div><b class="team__burst" data-member-burst></b></div>`).join("")}
+      ${teamSlots.map((slot) => `<div class="team__member" data-member="${slot}" hidden><div class="team__face" data-face><span class="team__portrait" data-member-portrait></span><b class="team__wait"></b><kbd></kbd><i data-member-state></i></div><div class="team__info"><span data-member-name></span><b class="team__hp"><i data-member-hp></i></b></div><b class="team__burst" data-member-burst></b></div>`).join("")}
     </div>
     <div class="hud__banner" data-banner></div>
     <div class="hud__skills">
-      <div class="hud__skill" data-skill="special"><kbd>Space</kbd><span></span><i data-cooldown></i></div>
-      <div class="hud__skill hud__skill--ultimate" data-skill="ultimate"><kbd>Shift</kbd><span></span><i data-cooldown></i></div>
+      <div class="hud__skill" data-skill="special"><kbd></kbd><span></span><i data-cooldown></i></div>
+      <div class="hud__skill hud__skill--ultimate" data-skill="ultimate"><kbd></kbd><span></span><i data-cooldown></i></div>
     </div>
-    <div class="hud__hint" data-hint>WASD move · double-tap dash · Click attack · Space special · Shift ultimate · 1–3 switch · Esc menu</div>
+    <div class="hud__hint" data-hint></div>
     <button class="hud__menu" data-menu type="button" title="Menu (Esc)" aria-label="Menu"><i></i><i></i></button>
     <div class="pad" data-pad hidden>
       <div class="pad__stick" data-stick><div class="pad__knob" data-knob></div></div>
@@ -78,6 +79,7 @@ const createHud = (): { readonly root: HTMLElement; readonly refs: HudRefs } => 
       root,
       skills: { special: slot("special"), ultimate: slot("ultimate") },
       desktopOnly: [root.querySelector<HTMLElement>(".hud__skills")!, root.querySelector<HTMLElement>("[data-hint]")!],
+      hint: root.querySelector<HTMLElement>("[data-hint]")!,
       menu: root.querySelector<HTMLButtonElement>("[data-menu]")!,
       pad: {
         root: root.querySelector<HTMLElement>("[data-pad]")!,
@@ -279,6 +281,7 @@ export const createBrowserHost = async (
     stats: { fps: 60, steps: 0, sinceHud: 0, simMs: 0, drawMs: 0 },
     fallen: [],
     comfort: { shake: 1, reducedMotion: false },
+    keys: defaultKeys,
     feedback: { shake: 0, hurt: 0, bannerWave: 0, slashCue: { alpha: 0, idle: 0 }, kick: { x: 0, y: 0 }, punch: 0, tutorial: { words: null, step: -1, anchor: { x: 0, y: 0 } }, moment: 0, protection: 0, entrance: Infinity, wideEyes: 0, stepIn: null, sway: { x: 0, y: 0, vx: 0, vy: 0, last: null }, recoil: new Map(), stateClock: { id: null, full: 0 }, hover: null, squish: null, meter: { recent: [] } },
     toCanvas: (world, height) => {
       const center = toScreen(projection, cameraView.center)

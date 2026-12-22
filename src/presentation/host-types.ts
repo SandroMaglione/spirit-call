@@ -3,6 +3,7 @@ import type { Box2 } from "@typeonce/ritmo-math/Box2"
 import type { Vec2 } from "@typeonce/ritmo-math/Vec2"
 
 import type { ActionButton, SafeArea } from "../config/input.ts"
+import type { KeyChoices } from "../config/keys.ts"
 import type { StateId } from "../content/elements.ts"
 import type { ArenaId } from "../content/arena.ts"
 import type { CharacterId } from "../content/characters.ts"
@@ -180,6 +181,8 @@ export interface HudRefs {
   readonly skills: { readonly [Slot in SkillSlot]: SkillSlotRefs }
   /** The keyboard skill bar and key hint, hidden while playing with touch. */
   readonly desktopOnly: ReadonlyArray<HTMLElement>
+  /** The line naming every key (one of `desktopOnly`). */
+  readonly hint: HTMLElement
   /** Opens the in-game menu (top left). */
   readonly menu: HTMLButtonElement
   readonly pad: TouchPadRefs
@@ -333,6 +336,8 @@ export interface RenderHostValue {
   readonly feedback: FeedbackState
   /** The player's comfort settings, as the app sets them: how much the screen shakes (0..1), and whether motion is reduced (no zoom punches). */
   readonly comfort: { shake: number; reducedMotion: boolean }
+  /** The player's own keys, as the app sets them, for the HUD and the tutorial to name. */
+  keys: KeyChoices
   /** Characters who just fell, until they are gone (see `PlayFalls`). */
   readonly fallen: Array<Fallen>
   /** Lays out the floor (none over `holes`, the hazards laid into it) and scenery of arena `id` (see `SyncArena`); nothing to do when it is already shown. */
