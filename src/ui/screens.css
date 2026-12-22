@@ -390,6 +390,7 @@
 .settings__content { position: absolute; left: 230px; right: var(--right); top: 70px; z-index: 3; }
 .settings__rows { display: grid; gap: 4px; }
 .settings__rows output { width: 40px; text-align: right; }
+.key-caps { display: flex; gap: 8px; }
 .settings__content:has(.settings__about) { bottom: 22px; }
 .settings__about { max-height: 100%; }
 .settings__license { display: grid; gap: 4px; }

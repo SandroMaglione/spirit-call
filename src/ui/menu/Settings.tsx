@@ -1,7 +1,9 @@
-/** This device's settings: sound and comfort, and how the game is controlled; who is playing (and switching account); about the game (its build, and the open-source licenses it carries); and the way to the discoveries. */
+/** This device's settings: sound and comfort, and how the game is controlled (the keyboard's keys, to change); who is playing (and switching account); about the game (its build, and the open-source licenses it carries); and the way to the discoveries. */
 import { useSignal } from "@preact/signals"
 import { useEffect } from "preact/hooks"
-import { Pill, Slider, Toggle } from "../kit/controls.tsx"
+import { defaultKeys, isDefaultKeys, keyPressed, withKey } from "../../config/keys.ts"
+import type { KeyAction } from "../../config/keys.ts"
+import { KeyCap, Pill, Slider, Toggle } from "../kit/controls.tsx"
 import { Fact, Label, Panel, Row } from "../kit/panel.tsx"
 import { Screen, SideTabs, TopBar } from "../kit/shell.tsx"
 import type { License, UiActions, UiStore } from "../store.ts"
@@ -33,7 +35,66 @@ const GameSettings = ({ store, actions }: { readonly store: UiStore; readonly ac
 }
 
 const touchControls = [["Move", "Left stick"], ["Attack", "Tap; hold to charge"], ["Dash, special, ultimate", "Their buttons"], ["Switch", "Tap a party member"]] as const
-const desktopControls = [["Move", "W A S D"], ["Attack", "Mouse; hold to charge"], ["Dash", "Double-tap a direction"], ["Special · Ultimate", "Space · Shift"], ["Switch", "1 · 2 · 3"]] as const
+/** What each key does, for the line that asks for a new one. */
+const keyNames: { readonly [Action in KeyAction]: string } = {
+  up: "Move up", left: "Move left", down: "Move down", right: "Move right", special: "Special", ultimate: "Ultimate", team1: "Switch to the first", team2: "Switch to the second", team3: "Switch to the third"
+}
+
+/** The keyboard and mouse: a key pressed here waits for the key to put in its place, Esc or a press elsewhere leaving it as it was. */
+const KeySettings = ({ store, actions }: { readonly store: UiStore; readonly actions: UiActions }) => {
+  /** The action waiting for its new key, and whether the last key pressed could not be used. */
+  const asking = useSignal<{ readonly action: KeyAction; readonly refused: boolean } | null>(null)
+  useEffect(() => {
+    // Listening from the start, so a key pressed right after the press that asks for it is never missed.
+    // Before anything else on the page: the key pressed is only an answer (Esc does not go back, M does not mute, Space presses no button).
+    let answered: string | null = null
+    const key = (event: KeyboardEvent) => {
+      const action = asking.peek()?.action
+      if (action === undefined) return
+      const shortcut = (event.ctrlKey || event.metaKey) && event.key !== "Control" && event.key !== "Meta"
+      if (shortcut) return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      if (event.repeat) return
+      answered = event.code
+      if (event.key === "Escape") { asking.value = null; return }
+      const pressed = keyPressed(event)
+      if (pressed === null) { asking.value = { action, refused: true }; return }
+      actions.setKeys(withKey(store.keys.peek(), action, pressed))
+      asking.value = null
+    }
+    // Firefox presses the focused button as Space comes up, whatever its press was told.
+    const keyUp = (event: KeyboardEvent) => {
+      if (event.code !== answered) return
+      event.preventDefault()
+      answered = null
+    }
+    const elsewhere = (event: PointerEvent) => {
+      if (!(event.target instanceof Element && event.target.closest(".key-cap"))) asking.value = null
+    }
+    window.addEventListener("keydown", key, true)
+    window.addEventListener("keyup", keyUp, true)
+    window.addEventListener("pointerdown", elsewhere, true)
+    return () => {
+      window.removeEventListener("keydown", key, true)
+      window.removeEventListener("keyup", keyUp, true)
+      window.removeEventListener("pointerdown", elsewhere, true)
+    }
+  }, [])
+  const row = (label: string, keys: ReadonlyArray<KeyAction>) => {
+    const asked = asking.value !== null && keys.includes(asking.value.action) ? asking.value : null
+    return <Fact tall
+      label={<span aria-live="polite">{asked === null ? label : asked.refused ? `${keyNames[asked.action]}: that key cannot be used` : `${keyNames[asked.action]}: press a key, Esc to cancel`}</span>}
+      value={<span class="key-caps">{keys.map((key) => <KeyCap key={key} name={store.keys.value[key].name} label={keyNames[key]} waiting={asked?.action === key}
+        onClick={() => (asking.value = asking.peek()?.action === key ? null : { action: key, refused: false })} />)}</span>} />
+  }
+  return <>
+    {row("Move · double-tap to dash", ["up", "left", "down", "right"])}
+    <Fact tall label="Attack" value="Mouse; hold to charge" />
+    {row("Special · Ultimate", ["special", "ultimate"])}
+    {row("Switch", ["team1", "team2", "team3"])}
+  </>
+}
 
 /** The game's build, and every open-source package it contains: a package opens to its license's notice. */
 const About = ({ actions }: { readonly actions: UiActions }) => {
@@ -56,7 +117,8 @@ const About = ({ actions }: { readonly actions: UiActions }) => {
 export const Settings = ({ store, actions, nav }: { readonly store: UiStore; readonly actions: UiActions; readonly nav: Nav }) => {
   const tab = useSignal<"game" | "controls" | "account" | "about">("game")
   return <Screen name="settings">
-    <TopBar icon="settings" title="Settings" close={nav.back} />
+    <TopBar icon="settings" title="Settings" close={nav.back}
+      end={tab.value === "controls" && store.device.value !== "touch" && !isDefaultKeys(store.keys.value) ? <Pill tone="dark" size="small" icon="retry" onClick={() => actions.setKeys(defaultKeys)}>Default keys</Pill> : undefined} />
     <SideTabs label="Settings" current={tab.value} onChange={(id) => (id === "discoveries" ? nav.go({ kind: "discoveries" }) : (tab.value = id))}
       tabs={[{ id: "game", label: "Game" }, { id: "controls", label: "Controls" }, { id: "account", label: "Account" }, { id: "about", label: "About" }, { id: "discoveries", label: "Discoveries" }]} />
     <div class="settings__content in-right" key={tab.value}>{tab.value === "game" ? <GameSettings store={store} actions={actions} /> : tab.value === "about" ? <About actions={actions} /> : tab.value === "account" ? <div class="settings__rows">
@@ -64,7 +126,7 @@ export const Settings = ({ store, actions, nav }: { readonly store: UiStore; rea
       <Fact tall label="On this device" value={<Pill tone="dark" size="small" onClick={actions.switchAccount}>Switch account</Pill>} />
     </div> : <div class="settings__rows">
       <Fact tall label="Tutorial" value={<Pill tone="dark" size="small" icon="play" onClick={actions.playTutorial}>Play the tutorial</Pill>} />
-      {(store.device.value === "touch" ? touchControls : desktopControls).map(([what, how]) => <Fact tall key={what} label={what} value={how} />)}
+      {store.device.value === "touch" ? touchControls.map(([what, how]) => <Fact tall key={what} label={what} value={how} />) : <KeySettings store={store} actions={actions} />}
       <Fact tall label="In the menu" value="Drag a spirit to turn it" />
     </div>}</div>
   </Screen>

@@ -1,6 +1,6 @@
 /**
  * Device settings (sound and its volume, buzzes, screen shake, reduced
- * motion, the aim assist on touch): they belong to
+ * motion, the aim assist on touch, the keyboard's keys): they belong to
  * this device, not to the account. Loaded once, saved on every change;
  * loading never fails (see `persisted.ts`): when the storage cannot read
  * them, the game plays with the defaults and writes nothing until a change.
@@ -12,6 +12,8 @@ import * as Layer from "effect/Layer"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import * as Ref from "effect/Ref"
 
+import { defaultKeys } from "../config/keys.ts"
+import type { KeyChoices } from "../config/keys.ts"
 import { read, write } from "./persisted.ts"
 import { LatestSettingsJson, migrateSettings, StoredSettingsJson } from "./stored.ts"
 
@@ -31,6 +33,8 @@ export interface Settings {
   readonly reducedMotion: boolean
   /** Whether a tap's attack turns toward the enemy the assist picks (touch only; the mouse is never assisted). */
   readonly aimAssist: boolean
+  /** The player's own keys, on a keyboard. */
+  readonly keys: KeyChoices
 }
 
 /** What this device asks for before anything is set (reduced motion, when the phone asks for it). */
@@ -39,7 +43,7 @@ export interface DeviceDefaults {
 }
 
 /** The settings of a device that never set any. */
-export const defaultSettings = (device: DeviceDefaults): Settings => ({ muted: false, volume: 1, haptics: true, shake: "full", reducedMotion: device.reducedMotion, aimAssist: true })
+export const defaultSettings = (device: DeviceDefaults): Settings => ({ muted: false, volume: 1, haptics: true, shake: "full", reducedMotion: device.reducedMotion, aimAssist: true, keys: defaultKeys })
 
 export class SettingsSaveError extends Data.TaggedError("SettingsSaveError")<{ readonly cause: unknown }> {}
 
@@ -65,7 +69,7 @@ export const layer = (device: DeviceDefaults = { reducedMotion: false }) => Laye
   Effect.gen(function*() {
     const store = yield* KeyValueStore.KeyValueStore
     const save = (settings: Settings) =>
-      write(store, settingsKey, LatestSettingsJson, { version: 3, ...settings }).pipe(Effect.mapError((cause) => new SettingsSaveError({ cause })))
+      write(store, settingsKey, LatestSettingsJson, { version: 4, ...settings }).pipe(Effect.mapError((cause) => new SettingsSaveError({ cause })))
     const loaded = yield* load(store, device)
     if (loaded.readable) yield* save(loaded.settings).pipe(Effect.ignore)
     const current = yield* Ref.make(loaded.settings)

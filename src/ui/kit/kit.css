@@ -157,6 +157,10 @@
 .toggle::after { content: ""; position: absolute; inset: -7px 0; }
 .toggle[aria-pressed="true"] { background: rgba(236, 229, 216, .2); }
 .toggle[aria-pressed="true"]::before { background: var(--gold-hi); box-shadow: 0 0 8px var(--gold-hi); }
+/* A key of the keyboard: a dark cap with a lip under it, cream while it waits for the key to put there. */
+.key-cap { display: grid; place-items: center; min-width: 36px; height: 30px; padding: 0 10px; border-radius: 6px; background: rgba(22, 28, 44, .7); color: var(--cream); box-shadow: inset 0 0 0 1px var(--line), inset 0 -3px 0 rgba(255, 255, 255, .12); font-size: 14px; font-weight: 800; line-height: 1; white-space: nowrap; position: relative; }
+.key-cap::after { content: ""; position: absolute; inset: -7px -4px; }
+.key-cap[aria-pressed="true"] { background: var(--cream); color: var(--ink); box-shadow: 0 0 0 3px rgba(236, 229, 216, .25); }
 /* A line of text to type (a username, a password): light on a dark well, gold when focused. */
 .text-input { display: block; width: 100%; height: 44px; padding: 0 14px; border: 0; border-radius: 6px; background: rgba(0, 0, 0, .28); box-shadow: inset 0 0 0 1px var(--line); color: var(--text); font: 600 16px "Alegreya Sans", sans-serif; }
 .text-input:focus { outline: none; box-shadow: inset 0 0 0 2px var(--gold); }

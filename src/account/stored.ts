@@ -9,6 +9,7 @@
  */
 import * as Schema from "effect/Schema"
 
+import { defaultKeys } from "../config/keys.ts"
 import type { AccountRecord } from "./convert.ts"
 
 // ── Device settings ───────────────────────────────────────────────────────
@@ -37,8 +38,28 @@ export const StoredSettingsV3 = Schema.Struct({
   aimAssist: Schema.Boolean
 })
 
-export const StoredSettings = Schema.Union([StoredSettingsV1, StoredSettingsV2, StoredSettingsV3])
-export const StoredSettingsLatest = StoredSettingsV3
+/** A key by its place on the keyboard (`KeyboardEvent.code`), and the name to show for it. */
+const StoredKey = Schema.Struct({ code: Schema.String, name: Schema.String })
+
+/** Version 4: and the player's own keys, one for each action (see config/keys.ts). */
+export const StoredSettingsV4 = Schema.Struct({
+  ...StoredSettingsV3.fields,
+  version: Schema.Literal(4),
+  keys: Schema.Struct({
+    up: StoredKey,
+    left: StoredKey,
+    down: StoredKey,
+    right: StoredKey,
+    special: StoredKey,
+    ultimate: StoredKey,
+    team1: StoredKey,
+    team2: StoredKey,
+    team3: StoredKey
+  })
+})
+
+export const StoredSettings = Schema.Union([StoredSettingsV1, StoredSettingsV2, StoredSettingsV3, StoredSettingsV4])
+export const StoredSettingsLatest = StoredSettingsV4
 export type StoredSettingsLatest = typeof StoredSettingsLatest.Type
 
 /** Brings saved settings to the latest version; what a version adds starts as it would on a new device (`reducedMotion`: as the device asks). */
@@ -47,8 +68,10 @@ export const migrateSettings = (stored: typeof StoredSettings.Type, device: { re
     case 1:
       return migrateSettings({ version: 2, muted: stored.muted, volume: 1 }, device)
     case 2:
-      return { version: 3, muted: stored.muted, volume: stored.volume, haptics: true, shake: "full", reducedMotion: device.reducedMotion, aimAssist: true }
+      return migrateSettings({ version: 3, muted: stored.muted, volume: stored.volume, haptics: true, shake: "full", reducedMotion: device.reducedMotion, aimAssist: true }, device)
     case 3:
+      return { ...stored, version: 4, keys: defaultKeys }
+    case 4:
       return stored
   }
 }

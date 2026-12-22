@@ -8,6 +8,8 @@
 import { CanvasTexture, LinearFilter, Mesh, MeshBasicMaterial, PlaneGeometry, SRGBColorSpace } from "three"
 import { normalizeOr, type Vec2 } from "@typeonce/ritmo-math/Vec2"
 
+import { moveNames } from "../config/keys.ts"
+import type { KeyChoices } from "../config/keys.ts"
 import { projection, view } from "../config/view.ts"
 import type { TutorialStep, TutorialStepKind } from "../content/tutorial.ts"
 import { stepGoal, tutorialSpot, tutorialSpotRadius } from "../features/tutorial.ts"
@@ -15,12 +17,12 @@ import { screenDirectionToWorld } from "../math/iso.ts"
 import { Challenge, Controls, Enemy, Flow, Game, Player, Position, RenderHost, Sounds, Tuning, Tutorial } from "../schema.ts"
 
 /** How to do each step, on each kind of device. */
-const how: { readonly [Kind in TutorialStepKind]: { readonly touch: string; readonly desktop: string } } = {
-  move: { touch: "Left stick", desktop: "W A S D" },
+const how: { readonly [Kind in TutorialStepKind]: { readonly touch: string; readonly desktop: string | ((keys: KeyChoices) => string) } } = {
+  move: { touch: "Left stick", desktop: moveNames },
   dash: { touch: "Dash button", desktop: "Double-tap a direction" },
   attack: { touch: "Sword button", desktop: "Click" },
-  special: { touch: "Special button", desktop: "Space" },
-  ultimate: { touch: "Ultimate button", desktop: "Shift" },
+  special: { touch: "Special button", desktop: (keys) => keys.special.name },
+  ultimate: { touch: "Ultimate button", desktop: (keys) => keys.ultimate.name },
   perfectDodge: { touch: "Stand close · Dash button", desktop: "Stand close · Double-tap" }
 }
 
@@ -122,7 +124,8 @@ export const ShowTutorial = Game.System("Shooter/ShowTutorial", {
     place(state.anchor, 120)
     return
   }
-  words.draw(titleOf(step, count), how[step.kind][device])
+  const hint = how[step.kind][device]
+  words.draw(titleOf(step, count), typeof hint === "string" ? hint : hint(host.keys))
   const marks = host.groundMarks
   const pulse = host.comfort.reducedMotion ? 0.5 : 0.5 + 0.5 * Math.sin(performance.now() / 260)
   switch (step.kind) {
