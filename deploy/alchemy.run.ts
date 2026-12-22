@@ -14,13 +14,13 @@
 // too (docs/local-workflows.md). GitHub runs only the general checks.
 //
 // The deploy tooling is its own package so its dependencies stay out of the
-// game's; both are on the same Effect release.
+// game's: Alchemy needs a newer Effect than the game is on.
 import { createHash } from "node:crypto"
 import { fileURLToPath } from "node:url"
 
 import * as Alchemy from "alchemy"
-import * as Cloudflare from "alchemy/Cloudflare"
-import * as GitHub from "alchemy/GitHub"
+import * as Cloudflare from "@alchemy.run/cloudflare"
+import * as GitHub from "@alchemy.run/github"
 import * as Output from "alchemy/Output"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"

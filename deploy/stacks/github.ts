@@ -11,8 +11,8 @@
 // tokens (the Global API Key, or a token with API Tokens Write) and GitHub
 // access to the repository (the gh CLI login works).
 import * as Alchemy from "alchemy"
-import * as Cloudflare from "alchemy/Cloudflare"
-import * as GitHub from "alchemy/GitHub"
+import * as Cloudflare from "@alchemy.run/cloudflare"
+import * as GitHub from "@alchemy.run/github"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as Redacted from "effect/Redacted"

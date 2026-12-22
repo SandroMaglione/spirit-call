@@ -53,6 +53,10 @@ Install the separate tooling with `pnpm --dir deploy install --frozen-lockfile`
 and check it with `pnpm --dir deploy typecheck`. Use your local Alchemy
 Cloudflare profile or the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`
 environment variables. Keep credentials outside the repository.
+Alchemy uses the `default` profile unless told otherwise: name another with
+`ALCHEMY_PROFILE` (`ALCHEMY_PROFILE=admin pnpm release`). Projects sharing a
+profile need compatible Alchemy versions: an older one can refuse a login
+made by a newer one.
 
 The release is `prod`, at <https://spirit-call.typeonce.games>: the game's
 files alone, with no Worker code and no database (the game keeps
